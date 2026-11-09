@@ -1,6 +1,7 @@
 # 小红书内容合规预警 —— Linux 服务器部署手册
 
-> 适用：Ubuntu 22.04 / 24.04（Debian 12 同理），2 核 2G 起步
+> 适用：**Ubuntu 24.04 LTS（首选）** / 22.04（需补装 Python 3.12）/ Debian 12 / Rocky·Alma 9，2 核 2G 起步
+> 系统门槛见 0.4：检测程序要 Python ≥ 3.10，下载器要 Python ≥ 3.12
 > 对应程序版本：`xhs_compliance 0.1.0`
 > 本手册覆盖：从现有 Windows 机器迁移 → 服务器上跑通 → 每日自动巡检 → 2C2G 调参 → 排障
 
@@ -43,6 +44,44 @@
 | `xhs-compliance-daily.timer` | 09:30 / 18:00 触发 | `/etc/systemd/system/` |
 | `xhs-compliance-fileserver.service` | Excel 下载链接服务（可选） | `/etc/systemd/system/` |
 | `xhs-compliance.env.example` | Cookie / AI Key 集中配置模板 | `/etc/xhs-compliance.env` |
+
+### 0.4 服务器系统要求（先对照确认）
+
+| 项 | 要求 | 说明 |
+|---|---|---|
+| 发行版 | **Ubuntu 24.04 LTS（首选）**、Debian 12、Rocky/Alma 9 | 关键看自带的 Python 版本 |
+| **Python** | 检测程序 **≥3.10**；下载器 **≥3.12** | 两个独立 venv，互不影响 |
+| 架构 | **x86_64 首选**，aarch64 也可 | numpy / Pillow / curl-cffi 都有 manylinux 轮子 |
+| CPU / 内存 | 2 核 2 G 起步，2 核 4 G 舒适 | 见 6.4 调参 |
+| 磁盘 | ≥ 20 GB 可用 | `reports/media` 每年约 10~30 GB |
+| init 系统 | **systemd** | 容器/精简镜像没有 systemd 就改用 cron + supervisor |
+| 时区 | `Asia/Shanghai` | 报告文件名、定时触发都按本地时区 |
+| 出网 | `www.xiaohongshu.com`、`pgy.xiaohongshu.com`、`oapi.dingtalk.com`、`dashscope.aliyuncs.com` | 有防火墙白名单就放这些域名 |
+| 入网 | 只需 SSH；**5556 不对外**、8099 限内网 | 下载器与文件服务都不要暴露公网 |
+
+**Python 3.12 是硬门槛（下载器要求）**，先确认：
+
+```bash
+python3 -V            # 期望 3.12.x
+```
+
+- Ubuntu 24.04 自带 3.12 → 直接用。
+- Ubuntu 22.04 自带 3.10、Debian 12 自带 3.11 → 下载器装不上，需另装 3.12：
+  ```bash
+  add-apt-repository -y ppa:deadsnakes/ppa && apt update
+  apt install -y python3.12 python3.12-venv
+  python3.12 -V
+  ```
+- Rocky/Alma 9 自带 3.9 → `dnf install -y python3.12 python3.12-pip`，或统一用 `uv` 装解释器。
+
+**不推荐的系统**
+
+| 系统 | 原因 |
+|---|---|
+| Alpine / 任意 musl 发行版 | `numpy` `Pillow` `curl-cffi` 没有 musl 轮子，要现场编译（还得装 Rust 工具链） |
+| CentOS 7 | Python 3.6 + glibc 2.17，3.12 基本装不上；换 Rocky 9 |
+| Windows Server | 能跑（就是现在的形态），但本手册的 systemd / cron 全部不适用 |
+| 纯容器内跑（无 systemd） | 得自己换成 cron 或 supervisor 管理两个进程 |
 
 ---
 
@@ -131,7 +170,14 @@ apt install -y python3 python3-venv python3-pip ffmpeg git rsync curl
 
 # ffmpeg 必须在【检测程序】这一侧，抽帧是 media.py 调 shutil.which("ffmpeg") 做的
 ffmpeg -version | head -1
-python3 --version          # 需要 >= 3.10
+
+# 版本核对：检测程序 >= 3.10 即可，但下载器要求 >= 3.12（见 0.4）
+python3 -V
+# Ubuntu 22.04 / Debian 12 上若低于 3.12，补装：
+#   apt install -y software-properties-common
+#   add-apt-repository -y ppa:deadsnakes/ppa && apt update
+#   apt install -y python3.12 python3.12-venv
+# 之后第 4、5 章的命令里把 python3 换成 python3.12
 
 # ③ 2 G 内存加 2 G swap 兜底（避免并发峰值被 OOM Killer 干掉）
 fallocate -l 2G /swapfile && chmod 600 /swapfile
@@ -147,13 +193,80 @@ mkdir -p /opt/xhs-compliance /opt/xhs-downloader
 chown -R xhs:xhs /opt/xhs-compliance /opt/xhs-downloader
 ```
 
-### 3.1 传代码
+### 3.1 传代码（git clone）
 
-**方式一：tar 白名单（最稳，不会误传 1 GB）**
+代码已托管在私有仓库 `https://github.com/linzhenyu233/xhs-content-check`，
+仓库里只放代码/规则/文档（`.gitignore` 已排除密钥与运行时数据），clone 即可。
 
-Windows PowerShell 里执行：
+**① 先用 deploy key 配置只读凭证**（推荐；PAT 会明文留在 `.git/config`）
+
+```bash
+ssh-keygen -t ed25519 -C "xhs-server" -f /root/.ssh/xhs_deploy -N ""
+cat /root/.ssh/xhs_deploy.pub
+# 复制输出，粘贴到 GitHub → 仓库 Settings → Deploy keys → Add deploy key（不要勾 Allow write access）
+```
+
+```bash
+cat >> /root/.ssh/config <<'EOF'
+Host github.com-xhs
+  HostName github.com
+  User git
+  IdentityFile /root/.ssh/xhs_deploy
+  IdentitiesOnly yes
+EOF
+chmod 600 /root/.ssh/config
+```
+
+**② clone**
+
+```bash
+mkdir -p /opt
+git clone git@github.com-xhs:linzhenyu233/xhs-content-check.git /opt/xhs-compliance
+chown -R xhs:xhs /opt/xhs-compliance
+```
+
+不想配 key 就用 PAT（把 Token 当密码，注意别提交进仓库）：
+
+```bash
+git clone https://<你的账号>:<PAT>@github.com/linzhenyu233/xhs-content-check.git /opt/xhs-compliance
+```
+
+**③ 补两个被 git 忽略的文件（必须，否则静默降级）**
+
+仓库里**故意没有**这两个文件，缺了不会报错，但 AI 不生效、钉钉不推、拉不到笔记：
+
+```bash
+# 在 Windows 上执行（路径相对 c:\Users\zssj\PycharmProjects\自动化检测预警）
+scp state/pgy_cookies.txt xhs@<服务器IP>:/opt/xhs-compliance/state/
+scp config/local.json     xhs@<服务器IP>:/opt/xhs-compliance/config/
+```
+
+（可选）带上历史账本，避免服务器首次运行时把历史违规重推一遍：
 
 ```powershell
+scp state/seen.json state/inbox_seen.json state/ai_cache.json xhs@<服务器IP>:/opt/xhs-compliance/state/
+```
+
+**④ 建运行时目录并核对**
+
+```bash
+sudo -iu xhs
+cd /opt/xhs-compliance
+mkdir -p inbox reports alarms state logs
+ls config/                 # app.yaml rules.yaml local.json（local.json 来自 ③）
+ls deploy/                 # 应能看到 systemd 单元与 daily.sh
+```
+
+> 仓库只放代码，`reports/`、`alarms/`、`state/`、`inbox/*`、`XHS-Downloader(1)/` 都在忽略列表里，
+> 所以 clone 下来是"干净的新机器"状态，历史数据按需从 Windows 机单独拷。
+
+**后续升级**：`cd /opt/xhs-compliance && git pull && systemctl restart xhs-downloader`（改的是下载器目录时重启对应服务）。
+
+<details>
+<summary>备选：不用 git，直接传文件（内网环境 / 无外网时）</summary>
+
+```powershell
+# Windows PowerShell：tar 白名单，不会误传 1 GB 运行时数据
 cd c:\Users\zssj\PycharmProjects\自动化检测预警
 tar -czf $env:TEMP\xhs-deploy.tar.gz `
     xhs_compliance config tools fixtures deploy `
@@ -161,34 +274,20 @@ tar -czf $env:TEMP\xhs-deploy.tar.gz `
 scp $env:TEMP\xhs-deploy.tar.gz xhs@<服务器IP>:/tmp/
 ```
 
-服务器上：
-
 ```bash
-sudo -iu xhs
-cd /opt/xhs-compliance
-tar -xzf /tmp/xhs-deploy.tar.gz
-mkdir -p inbox reports alarms state logs
-ls config/           # 应看到 app.yaml rules.yaml local.json
+# 服务器
+sudo -iu xhs && cd /opt/xhs-compliance
+tar -xzf /tmp/xhs-deploy.tar.gz && mkdir -p inbox reports alarms state logs
 ```
-
-**方式二：rsync（有 Git Bash / WSL 时）**
-
-```bash
-rsync -av \
-  --exclude 'XHS-Downloader(1)' --exclude 'reports' --exclude 'alarms' \
-  --exclude 'state' --exclude 'inbox/*' --exclude '__pycache__' \
-  --exclude '.idea' --exclude '*.egg-info' \
-  ./ xhs@<服务器IP>:/opt/xhs-compliance/
-# 再把 state 里那几个账本单独补上
-rsync -av state/pgy_cookies.txt state/seen.json state/inbox_seen.json \
-  xhs@<服务器IP>:/opt/xhs-compliance/state/
-```
+</details>
 
 ---
 
 ## 4. 部署下载器（XHS-Downloader）
 
 ### 4.1 裸跑（2C2G 推荐）
+
+下载器要求 **Python ≥ 3.12**（`pyproject.toml` 里写死），依赖里有 `curl-cffi`、`textual`、`fastapi`、`uvicorn`，全部是纯轮子，x86_64 / aarch64 都可直接装。
 
 ```bash
 sudo -iu xhs
@@ -197,11 +296,16 @@ cd /opt/xhs-downloader
 git clone --depth 1 https://github.com/JoeanAmier/XHS-Downloader.git .
 # 拉不动就换镜像：git clone --depth 1 https://gitcode.com/gh_mirrors/xh/XHS-Downloader.git .
 
-python3 -m venv .venv
+python3.12 -m venv .venv          # 系统 python3 已是 3.12 时用 python3
 . .venv/bin/activate
 pip install --no-cache-dir -U pip
 pip install --no-cache-dir -r requirements.txt
 ```
+
+装的时候留意两点：
+
+- 若报 `requires-python >=3.12` 而你的解释器是 3.10/3.11 → 回 0.4 补装 3.12，**别用 `--ignore-requires-python` 硬装**。
+- 若 `curl-cffi` 走到源码编译（出现 `Building wheel` 且卡很久）→ 说明当前平台没有匹配的轮子，通常是 Alpine/ARM 太新的 glibc 组合，换 Ubuntu 24.04 x86_64 最省事（编译还要 Rust 工具链）。
 
 首次启动，让它自己生成配置（**必须在它的目录下启动**，配置在 `./Volume/`）：
 
@@ -294,7 +398,10 @@ mkdir -p inbox reports alarms state logs
 ls -1
 ```
 
-依赖只有 5 个纯 Python 包（PyYAML / Pillow / numpy / openpyxl / openai），无编译坑。
+依赖只有 5 个纯 Python 包（PyYAML / Pillow / numpy / openpyxl / openai），全部有二进制轮子，无编译坑。
+
+> 检测程序只要 **Python ≥ 3.10**，与下载器（≥ 3.12）**用各自独立的 venv**，互不影响。
+> 如果这台机器同时跑下载器，这里直接用 3.12 建 venv 也没问题（本项目在 3.12 上正常）。
 
 > `run_menu.bat` / `xhs-menu` 在服务器上**不要用**：菜单里有大量 Windows 专属逻辑（netstat 探端口、start 批处理、pythonw 后台）。服务器统一走命令行。
 
