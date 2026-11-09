@@ -38,6 +38,7 @@
 | 文件 | 用途 | 部署到 |
 |---|---|---|
 | `部署到Linux服务器.md` | 本手册 | — |
+| `install.sh` | **一键部署脚本**（见 3.0） | 留在 `deploy/`，root 执行 |
 | `xhs-downloader.service` | 下载器 API 守护 | `/etc/systemd/system/` |
 | `xhs-compliance-daily.sh` | 每日三步（拉取→巡检→推送） | 留在 `deploy/`，给 timer 调用 |
 | `xhs-compliance-daily.service` | 定时任务的一次性执行单元 | `/etc/systemd/system/` |
@@ -159,8 +160,55 @@ media.locate_local(root) 在 root 下递归找 <作品ID>_* 的图片/视频
 
 ## 3. 服务器初始化
 
+### 3.0 一键部署（推荐）
+
+仓库里带了一个幂等的安装脚本 [`deploy/install.sh`](./install.sh)，把本章到第 8 章的手工步骤全串起来了。
+
 ```bash
-# ① 时区（很重要：报告文件名、cron 触发都按本地时区）
+# ① 先把代码拉到服务器（私有仓库凭证见 3.1）
+git clone git@github.com-xhs:linzhenyu233/xhs-content-check.git /opt/xhs-compliance
+
+# ② 一条命令装完
+cd /opt/xhs-compliance
+chmod +x deploy/install.sh
+./deploy/install.sh
+```
+
+它会做这些事：
+
+| 步骤 | 内容 |
+|---|---|
+| 1 | 识别发行版/架构/内存，缺 `ffmpeg git curl rsync` 就装（apt / dnf 自适应，RHEL 系自动装 EPEL） |
+| 2 | 挑 Python：检测程序 ≥3.10、下载器 ≥3.12，缺 3.12 直接报错并给补装命令 |
+| 3 | 内存 <3.5G 且无 swap 时建 2G 交换文件 |
+| 4 | 建 `xhs` 账号与 `/opt/xhs-compliance`、`/opt/xhs-downloader` |
+| 5 | 同步/clone 代码 → 建 venv → `pip install -r requirements.txt` |
+| 6 | clone 下载器 → 用 3.12 建 venv → 装依赖 → 生成 `Volume/settings.json`（已存在不动） |
+| 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动） |
+| 8 | 安装并启用 systemd：下载器 + 每日 timer（09:30/18:00），文件服务只装不启用 |
+| 9 | 冒烟：`--self-test` + 探测 5556 接口 |
+| 10 | 打印"还需要手工做哪几步"清单 |
+
+常用参数：
+
+```bash
+./deploy/install.sh --help
+
+./deploy/install.sh --skip-downloader        # 方案 B/C：下载器在别的机器上
+./deploy/install.sh --no-systemd             # 容器/无 systemd 环境，自己接 cron
+./deploy/install.sh --dir /data/xhs --dl-dir /data/xhs-dl --user appuser
+./deploy/install.sh --swap no                # 不创建交换文件
+./deploy/install.sh -y                       # 全程不交互
+```
+
+脚本**重复执行安全**：已存在的 venv、`settings.json`、`/etc/xhs-compliance.env` 都不会被覆盖；
+代码同步时排除 `reports/ alarms/ state/ logs/ out/ inbox/* config/local.json .venv`，不会碰已有数据。
+
+> 装完仍要手工补 `config/local.json` 和 `state/pgy_cookies.txt`（仓库里没有），脚本最后会把命令打出来。
+
+下面的 3.1~3.5 是**手工步骤**，用于脚本不适用（或想逐步核对）时。
+
+
 timedatectl set-timezone Asia/Shanghai
 timedatectl status | grep 'Time zone'
 
@@ -327,7 +375,7 @@ nano /opt/xhs-downloader/Volume/settings.json
 {
   "work_path": "/opt/xhs-downloader/Volume",
   "folder_name": "Download",
-  "name_format": "作品ID 作品标题",
+  "name_format": "作品标题",
   "record_data": true,
   "folder_mode": true,
   "image_download": true,
@@ -341,7 +389,8 @@ nano /opt/xhs-downloader/Volume/settings.json
 - `work_path` 必须是**服务器绝对路径**，不要写 `./Volume`。写成相对路径时，检测程序那边拼出来的 `download_root` 会跟着**进程 cwd** 漂移，换个目录启动就找不到图。
 - `folder_name` 是 `work_path` 下的子目录名，最终下载根 = `/opt/xhs-downloader/Volume/Download`。
 - `record_data: true` 才会生成 `ExploreData.db`（只有 `--all-local` 用到）。
-- `name_format` 建议**只保留作品ID + 标题**：默认还会拼“作品描述”，中文标题+长描述容易撞 Linux 单段文件名 255 字节上限，报 `File name too long`。检测程序定位媒体只依赖前缀 `<作品ID>_`，改名没有副作用。
+- `name_format` 是**`<作品ID>_` 之后那段**的模板（作品ID 由程序自动加，不要写进来，否则会重复成 `<ID>_<ID>_标题`）。默认含“作品描述”，中文标题 + 长描述容易撞 Linux 单段文件名 255 字节上限报 `File name too long`，所以这里只留“作品标题”。检测程序定位媒体只依赖前缀 `<作品ID>_`（`36:43:xhs_compliance/media.py`），改这段没有副作用。
+  如果不想动这一项，也可以先跑，真报了再改（脚本生成的 settings.json 不含该字段，走下载器默认值）。
 - `cookie` 就是小红书网页登录态（F12 → Network → 任意 xiaohongshu 请求 → 复制 Cookie）。留空也能跑一部分，但大概率取数失败。
 
 ### 4.3 用 systemd 守护
