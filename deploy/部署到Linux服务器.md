@@ -381,6 +381,33 @@ cd /opt/xhs-downloader
 # 看到监听 5556 即可 Ctrl+C，接下来改配置
 ```
 
+**2.8 起还要配 API 鉴权令牌**（缺了所有取数都是 403，这是最容易卡住的一步）。
+
+令牌由下载器用 `Volume/auth_secret.key` 做 HMAC 生成，**不设过期时间**，生成一次填一次就行：
+
+```bash
+cd /opt/xhs-downloader
+.venv/bin/python -c "from source.module.auth import generate_auth_token as g; print(g())"
+# 输出形如 eyJjcmVhdGVfdGltZSI6MTc5NDIwNjYzOCwi...Ksrfcko8SetH8VRUUkhaWpWCX3IHL76AFASUUL33F_0
+```
+
+把它写进 `/etc/xhs-compliance.env`：
+
+```bash
+sed -i '/^XHS_DOWNLOADER_TOKEN=/d' /etc/xhs-compliance.env
+echo "XHS_DOWNLOADER_TOKEN=<上面那条输出>" >> /etc/xhs-compliance.env
+chmod 600 /etc/xhs-compliance.env
+```
+
+也可以从启动日志里抄（日志里被折成两行，拼起来才是完整的）：
+
+```bash
+journalctl -u xhs-downloader -n 40 --no-pager | grep -A2 '鉴权令牌'
+```
+
+> 换了机器 / 删了 `Volume/auth_secret.key` → 令牌失效，重新生成。
+> `install.sh` 部署时会自动生成并写入（见 3.0），手工部署才需要做这一步。
+
 ### 4.2 改 `Volume/settings.json`
 
 ```bash
@@ -556,6 +583,9 @@ DASHSCOPE_API_KEY=sk-xxxx                     # 开 AI 复核才需要
 # 这两行是关键：不写的话会退回程序默认的 Windows 路径（读不到也不报错）
 XHS_DOWNLOADER_SETTINGS=/opt/xhs-downloader/Volume/settings.json
 XHS_DOWNLOAD_ROOT=/opt/xhs-downloader/Volume/Download
+
+# XHS-Downloader 2.8 起 api 模式要求 Bearer 令牌，缺了所有取数都是 403
+XHS_DOWNLOADER_TOKEN=eyJjcmVhdGVfdGltZSI6...（见 4.1 末尾的生成方法）
 ```
 
 ```bash
@@ -829,6 +859,7 @@ systemctl restart xhs-compliance-fileserver
 | `--all-local` 报“没找到作品数据库” | `ExploreData.db` 在 `<download_root>/ExploreData.db`，新卷里没有 | 日常不用它；要迁移历史就把整个下载根目录拷过来 |
 | 定时任务没跑 | 时区不对 / timer 未 enable | `timedatectl`、`systemctl list-timers`、`journalctl -u xhs-compliance-daily` |
 | 抽帧全部降级 | 服务器没 ffmpeg 或不在 PATH | `apt install ffmpeg`，或 `media.ffmpeg` 写绝对路径 |
+| 所有笔记“作品拉取失败”，下载器日志是 `POST /xhs/detail 403` | **XHS-Downloader ≥2.8 的 API 要 Bearer 令牌**，`XHS_DOWNLOADER_TOKEN` 没配 | 见 4.1 末尾：生成令牌写入 `/etc/xhs-compliance.env` 后重跑 |
 
 ---
 
