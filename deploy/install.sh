@@ -307,13 +307,25 @@ if [ ! -f "${ENV_FILE}" ]; then
 
     # 把本机实际路径写进去：settings_file 的默认值还是 Windows 那套目录，Linux 上读不到
     #（读不到不会报错，只是 cookie/下载目录全拿不到，排查起来很费劲）
+    # 顺手生成 API 鉴权令牌：XHS-Downloader 2.8 起缺这个 header 一律 403
     if [ "${SKIP_DOWNLOADER}" -eq 0 ]; then
+        dl_token=""
+        if [ -x "${DL_DIR}/.venv/bin/python" ]; then
+            dl_token="$(cd "${DL_DIR}" && ./.venv/bin/python -c \
+                'from source.module.auth import generate_auth_token as g; print(g())' 2>/dev/null || true)"
+        fi
         {
             echo ''
-            echo '# ---- install.sh 自动填充（本机实际路径，覆盖 app.yaml）----'
+            echo '# ---- install.sh 自动填充（本机实际路径 / 鉴权令牌，覆盖 app.yaml）----'
             echo "XHS_DOWNLOADER_SETTINGS=${DL_DIR}/Volume/settings.json"
             echo "XHS_DOWNLOAD_ROOT=${DL_DIR}/Volume/Download"
         } >> "${ENV_FILE}"
+        if [ -n "${dl_token}" ]; then
+            echo "XHS_DOWNLOADER_TOKEN=${dl_token}" >> "${ENV_FILE}"
+            ok "已写入下载器 API 鉴权令牌"
+        else
+            warn "没能自动生成鉴权令牌（旧版下载器不需要；2.8+ 需手工填 XHS_DOWNLOADER_TOKEN）"
+        fi
     fi
 
     chown "root:${RUN_USER}" "${ENV_FILE}"

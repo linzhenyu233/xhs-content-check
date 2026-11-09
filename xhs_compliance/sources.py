@@ -90,10 +90,13 @@ class XhsDownloaderClient:
     返回体形如：{"message": "...", "params": {...}, "data": {...作品字段 或 {"message": 跳过原因}}}
     """
 
-    def __init__(self, base: str = "http://127.0.0.1:5556", timeout: int = 180, cookie: str = ""):
+    def __init__(self, base: str = "http://127.0.0.1:5556", timeout: int = 180,
+                 cookie: str = "", token: str = ""):
         self.base = base.rstrip("/")
         self.timeout = timeout
         self.cookie = cookie or ""
+        # 2.8 起 api 模式要求 Authorization: Bearer <鉴权令牌>（下载器启动日志里打印的那个）
+        self.token = str(token or "").strip()
 
     def start_hint(self) -> str:
         return ("下载器 API 没连上（%s）。请先双击 XHS-Downloader 目录下的 start_web.bat "
@@ -107,15 +110,29 @@ class XhsDownloaderClient:
             return False
 
     def detail(self, url: str, download: bool = True, skip: bool = False) -> dict:
-        payload = {"url": url, "download": bool(download), "skip": bool(skip)}
+        # 2.8 把 skip 改名成 check_record（语义相同）；两个都发，新旧版本各认各的
+        payload = {"url": url, "download": bool(download),
+                   "skip": bool(skip), "check_record": bool(skip)}
         if self.cookie:
             payload["cookie"] = self.cookie
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(self.base + "/xhs/detail", data=body,
-                                         headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        request = urllib.request.Request(self.base + "/xhs/detail", data=body, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as resp:
                 result = json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:      # 必须放在 URLError 之前（它是子类）
+            if exc.code == 403:
+                raise SourceError(
+                    "下载器接口返回 403（鉴权失败）。XHS-Downloader 2.8 起 api 模式要求 "
+                    "Authorization: Bearer <鉴权令牌>：令牌在下载器启动日志里"
+                    "（journalctl -u xhs-downloader | grep -A2 鉴权令牌，两行拼起来），"
+                    "写进 /etc/xhs-compliance.env 的 XHS_DOWNLOADER_TOKEN 后重跑本命令。"
+                ) from exc
+            raise SourceError("下载器接口返回 HTTP %d %s（%s）"
+                              % (exc.code, exc.reason, self.base)) from exc
         except urllib.error.URLError as exc:
             raise SourceError("%s（%s）" % (self.start_hint(), exc)) from exc
         except Exception as exc:  # noqa: BLE001 - 网络层异常统一转成 SourceError
@@ -279,7 +296,8 @@ class Loader:
         self.root = cfg.download_root()
         self.client = XhsDownloaderClient(base=str(cfg.get("downloader.api_base")),
                                           timeout=int(cfg.get("downloader.timeout", 180)),
-                                          cookie=cfg.cookie())
+                                          cookie=cfg.cookie(),
+                                          token=str(cfg.get("downloader.api_token") or ""))
         self.db = LocalDbSource(self.root / "ExploreData.db")
         self.local = LocalDirSource(self.root)
         self.fixtures = FixtureSource(cfg.root / "fixtures")
