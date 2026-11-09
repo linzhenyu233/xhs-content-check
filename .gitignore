@@ -1,0 +1,27 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---------- IDE / 编辑器 ----------
+.idea/
+.vscode/
+
+# ---------- 运行时数据（服务器各自生成，不进仓库） ----------
+reports/
+alarms/
+state/
+logs/
+out/
+inbox/*
+!inbox/.gitkeep
+
+# ---------- 含密钥 / 与机器绑定，绝不入库 ----------
+config/local.json
+XHS-Downloader(1)/
+
+# ---------- 调试残留 ----------
+_probe.py
+visual_out.txt

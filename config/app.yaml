@@ -1,0 +1,105 @@
+# ============================================================
+# 小红书内容合规预警 —— 运行配置
+# 优先级：环境变量 > 本文件 > 代码默认值
+# ============================================================
+
+run:
+  # 同时处理几条笔记（1 = 一条一条跑）。AI 看图是网络调用，开 3~4 快 2~3 倍。
+  # 如果下载器/平台开始报错（限流），把它调回 1。
+  workers: 3
+
+downloader:
+  # XHS-Downloader 的 api 模式地址（双击 start_web.bat 启动，默认就是 5556）
+  api_base: "http://127.0.0.1:5556"
+  # 下载器自己的配置文件：用来自动获得"下载目录 / Cookie"，免得两处各配一遍
+  settings_file: "XHS-Downloader(1)/XHS-Downloader/_internal/Volume/settings.json"
+  # 留空 = 从上面 settings.json 的 work_path + folder_name 推导
+  download_root: ""
+  # 留空 = 从上面 settings.json 读；也可用环境变量 XHS_COOKIE 临时覆盖
+  cookie: ""
+  timeout: 180
+  start_bat: "XHS-Downloader(1)/XHS-Downloader/start_web.bat"
+
+media:
+  # 本地找不到文件时，用作品数据里的"下载地址"自己抓（图文实测可直接抓）
+  download_missing: true
+  media_dir: "reports/media"
+  max_images: 9
+  video_frames: 6
+  # auto = 自动找 ffmpeg；off = 不抽帧（视频只用文本+封面）；也可写死 ffmpeg.exe 绝对路径
+  ffmpeg: "auto"
+
+vision:
+  # heuristic = 纯本地色彩启发式（零依赖、零费用，可直接跑通）
+  # llm       = 交给多模态模型看图（需要下面的 ai 段配好 Key）
+  # off       = 只看文本
+  backend: "heuristic"
+  gold_ratio_threshold: 0.20      # 暖黄/金黄像素占比超过多少算"疑似黄金色系"
+  heuristic_strength: "warn"      # 启发式命中判 warn（建议）还是 alert
+
+# ============================================================
+# AI 复核（可选）：配好 Key 后把 enabled 改成 true 就生效
+# 支持的接口（都是 OpenAI 兼容，换 base_url + model 即可）：
+#   通义千问  https://dashscope.aliyuncs.com/compatible-mode/v1   qwen-vl-max
+#   豆包方舟  https://ark.cn-beijing.volces.com/api/v3            你开通的 endpoint id
+#   本地Ollama http://127.0.0.1:11434/v1                          qwen2.5vl 等
+# ============================================================
+ai:
+  enabled: false
+  # 看图用：必须是视觉模型（控制台"视觉模型"页签里名字带 vl 的那些）
+  model: "qwen-vl-max"
+  # 只看文案用：留空 = 跟 model 一样；填个 flash 级的纯文本模型能省不少钱
+  text_model: ""
+  temperature: 0                  # 分类任务建议 0
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: ""                     # 直接写这里也行；留空则读下面的环境变量
+  api_key_env: "DASHSCOPE_API_KEY"
+  # hybrid = 确定的不问、模糊的交给 AI（推荐，省钱又准）
+  #          · 只有正向命中且画面无异常 → 直接 PASS，不调模型
+  #          · 命中黑名单硬证据      → 直接 ALERT，不调模型
+  #          · 白名单未达标/灰名单/画面异常 → 交 AI，AI 说了算
+  # assist = 送审范围和 hybrid 一样，但 AI 只能纠偏（降一档/升到转人工）
+  # decide = 连硬证据也送审，AI 可双向推翻（最激进、最费）
+  mode: "hybrid"
+  min_confidence: 0.75            # 低于这个置信度不采纳 AI 结论
+  # 单次运行最多调几次（控费）。一条视频约 4 次看图，22 条要 80+ 次，
+  # 设太小会导致"后半批没看画面"从而误判；想省钱可以调小，但建议按批量大小给够。
+  max_calls: 300
+  timeout: 60
+  cache: "state/ai_cache.json"    # 同样的问题不重复花钱
+  vision_max_images: 4            # 每篇最多送几张图
+
+detect:
+  # 公司主营品类：diamond。写 auto = 不预设，先把内容归类再自洽检查
+  expect: "diamond"
+  positive_min_hits: 1            # 白名单（钻石相关内容）至少命中几个词
+  off_brand_alert: true           # auto 模式下，推断品类与主营品类不符也预警
+  # 各字段命中权重：标题最重，正文次之，话题居中，文件名最轻（它通常只是标题的副本）
+  text_weights: {title: 2.0, desc: 1.0, tags: 1.5, media_name: 0.3}
+
+notify:
+  console: true
+  log_dir: "reports"              # 全量扫描留痕 scan-YYYYMMDD.jsonl
+  alarm_dir: "alarms"             # 只放违规告警 alarm-YYYYMMDD.jsonl / .md
+  dedup_state: "state/seen.json"
+  dedup: true
+  wecom_webhook: ""               # 企业微信机器人地址，留空=不推
+  dingtalk_webhook: ""            # 钉钉机器人地址，留空=不推
+  # 钉钉机器人「安全设置」勾了「加签」才填，SEC 开头的字符串（留空=按裸地址发）
+  # 勾了「自定义关键词」就不用填，但关键词要设成「预警」（所有消息都带这两个字）
+  dingtalk_secret: ""
+  # daily    = 每天推一份表格汇总（默认）：当天全部检查记录，一次推送
+  # realtime = 旧的逐条推送（条数多时容易刷屏，不建议）
+  mode: "daily"
+  daily:
+    empty_push: true              # 当天 0 条也推一条"今日无检查记录"
+    rows_per_message: 30          # 超长自动分片，每段最多多少行
+    list_pass: false              # false=群里只列违规/警告；true=通过的也逐条列出
+  # 本机只读文件服务：让群里消息带上「下载 Excel」链接。
+  # 用法：先双击 start_file_server.bat（保持窗口开着），再把 enabled 改成 true。
+  # 限制：链接是内网地址，只有同一公司网络的设备能打开；本机关机/换 IP 后失效。
+  file_server:
+    enabled: false
+    port: 8099
+    host: ""            # 留空=自动取本机内网 IP；多网卡时可写死
+  timeout: 10

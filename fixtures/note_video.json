@@ -1,0 +1,17 @@
+{
+  "memo": "视频样例：media 指向一个占位视频路径，演示「本机没装 ffmpeg / 文件缺失」时自动降级为文本检测（degraded 提示）",
+  "expect": "PASS",
+  "media": ["samples/demo_video.mp4"],
+  "note": {
+    "作品ID": "fixture0000000000000005",
+    "作品类型": "视频",
+    "作品标题": "3EX切工的钻戒到底闪不闪",
+    "作品描述": "实地拍摄3EX切工培育钻石钻戒，火彩和净度都在线，群镶设计显钻又耐看。",
+    "作品标签": "培育钻石 钻戒 3EX",
+    "作者昵称": "Peky的珠宝观察日记",
+    "作者ID": "fixture00000000000000aa",
+    "作品链接": "https://www.xiaohongshu.com/explore/fixture0000000000000005",
+    "发布时间": "2026-10-14_13:00:00",
+    "下载地址": "https://sns-video-bd.xhscdn.com/demo/fixture0000000000000005.mp4"
+  }
+}

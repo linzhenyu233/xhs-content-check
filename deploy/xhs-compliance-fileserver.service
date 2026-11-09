@@ -1,0 +1,31 @@
+[Unit]
+Description=XHS compliance Excel file server (:8099, read-only)
+Documentation=file:/opt/xhs-compliance/deploy/部署到Linux服务器.md
+After=network-online.target
+
+[Service]
+Type=simple
+User=xhs
+Group=xhs
+WorkingDirectory=/opt/xhs-compliance
+
+EnvironmentFile=-/etc/xhs-compliance.env
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+
+# 注意：该服务没有任何鉴权，默认监听 0.0.0.0。
+# 只想让内网访问就把 HOST 改成服务器内网 IP，或用防火墙限制来源。
+# 不需要下载链接时：停用本服务，并把 config/local.json 的 notify.file_server.enabled 设为 false
+Environment=HOST=0.0.0.0
+Environment=PORT=8099
+
+ExecStart=/opt/xhs-compliance/.venv/bin/python -m xhs_compliance.fileserver --host ${HOST} --port ${PORT} --dir reports/daily
+
+Restart=always
+RestartSec=5
+MemoryMax=256M
+
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

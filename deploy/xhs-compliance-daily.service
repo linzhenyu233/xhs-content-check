@@ -1,0 +1,27 @@
+[Unit]
+Description=XHS compliance daily job (fetch -> scan -> push)
+Documentation=file:/opt/xhs-compliance/deploy/部署到Linux服务器.md
+After=network-online.target xhs-downloader.service
+Wants=network-online.target
+# 下载器没起时这一轮注定全失败，等它先起来
+Requires=xhs-downloader.service
+
+[Service]
+Type=oneshot
+User=xhs
+Group=xhs
+WorkingDirectory=/opt/xhs-compliance
+
+EnvironmentFile=-/etc/xhs-compliance.env
+Environment=TZ=Asia/Shanghai
+
+ExecStart=/opt/xhs-compliance/deploy/xhs-compliance-daily.sh
+
+# 一轮最多跑 40 分钟，防止卡死占着不放
+TimeoutStartSec=2400
+
+# 有日志就够了，不要重复进 journal 的逐条输出
+StandardOutput=null
+StandardError=journal
+
+NoNewPrivileges=true

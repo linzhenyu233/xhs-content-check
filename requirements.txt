@@ -1,0 +1,12 @@
+# 小红书内容合规检测预警 —— 依赖
+# 安装：pip install -r requirements.txt
+
+PyYAML>=6.0        # 读 config/app.yaml、config/rules.yaml
+Pillow>=10.0       # 图片解码（视觉启发式 / 大模型传图）
+numpy>=1.26        # 视觉启发式的色彩统计
+openpyxl>=3.1      # 读蒲公英导出的 .xlsx（.xls 请另存为 .xlsx 或 .csv）
+
+# 可选：开启 AI 复核（config/app.yaml 里 ai.enabled=true 或 vision.backend=llm）时才需要
+openai>=1.40
+
+# 说明：下载环节不依赖 Python 库，用的是现成的 XHS-Downloader（main.exe api）。

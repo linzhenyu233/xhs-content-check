@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xhs-compliance"
+version = "0.1.0"
+description = "小红书内容合规检测预警（简易验证版）"
+requires-python = ">=3.10"
+dependencies = [
+    "PyYAML>=6.0",
+    "Pillow>=10.0",
+    "numpy>=1.26",
+    "openpyxl>=3.1",
+]
+
+[project.scripts]
+# 装一次之后，任何目录下都能直接用这两个命令
+xhs-compliance = "xhs_compliance.cli:main"
+xhs-menu = "xhs_compliance.menu:run"
+
+[tool.setuptools]
+packages = ["xhs_compliance"]

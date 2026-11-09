@@ -1,0 +1,17 @@
+[Unit]
+Description=XHS compliance daily schedule (09:30 / 18:00)
+
+[Timer]
+# 与原 Windows 计划任务一致：早上 09:30 + 晚上 18:00
+OnCalendar=*-*-* 09:30:00
+OnCalendar=*-*-* 18:00:00
+
+# 关机/重启错过时间点，开机后补跑一次
+Persistent=true
+
+# 避免同一时刻重复触发
+AccuracySec=1min
+Unit=xhs-compliance-daily.service
+
+[Install]
+WantedBy=timers.target

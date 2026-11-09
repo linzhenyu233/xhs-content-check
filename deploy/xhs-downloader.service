@@ -1,0 +1,33 @@
+[Unit]
+Description=XHS-Downloader API (xiaohongshu note fetcher, :5556)
+Documentation=https://github.com/JoeanAmier/XHS-Downloader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xhs
+Group=xhs
+
+# 必须在这个目录下启动：配置文件与下载目录都在 ./Volume
+WorkingDirectory=/opt/xhs-downloader
+
+# EnvironmentFile 用 - 前缀表示文件不存在也不报错
+EnvironmentFile=-/etc/xhs-compliance.env
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+
+ExecStart=/opt/xhs-downloader/.venv/bin/python main.py api
+
+Restart=always
+RestartSec=10
+# 下载器偶发内存抖动，超过 1G 强制重启（2G 机器建议保留）
+MemoryMax=1G
+TimeoutStopSec=20
+
+# 最小权限
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target
