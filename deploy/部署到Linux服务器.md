@@ -53,7 +53,7 @@
 | 发行版 | **Ubuntu 24.04 LTS（首选）**、Debian 12、Rocky/Alma 9 | 关键看自带的 Python 版本 |
 | **Python** | 检测程序 **≥3.10**；下载器 **≥3.12** | 两个独立 venv，互不影响 |
 | 架构 | **x86_64 首选**，aarch64 也可 | numpy / Pillow / curl-cffi 都有 manylinux 轮子 |
-| CPU / 内存 | 2 核 2 G 起步，2 核 4 G 舒适 | 见 6.4 调参 |
+| CPU / 内存 | 2 核 2 G 起步，2 核 4 G 舒适 | 见 6.5 调参 |
 | 磁盘 | ≥ 20 GB 可用 | `reports/media` 每年约 10~30 GB |
 | init 系统 | **systemd** | 容器/精简镜像没有 systemd 就改用 cron + supervisor |
 | 时区 | `Asia/Shanghai` | 报告文件名、定时触发都按本地时区 |
@@ -165,7 +165,7 @@ media.locate_local(root) 在 root 下递归找 <作品ID>_* 的图片/视频
 仓库里带了一个幂等的安装脚本 [`deploy/install.sh`](./install.sh)，把本章到第 8 章的手工步骤全串起来了。
 
 ```bash
-# ① 先把代码拉到服务器（私有仓库凭证见 3.1）
+# ① 先把代码拉到服务器（私有仓库凭证见 3.2）
 git clone git@github.com-xhs:linzhenyu233/xhs-content-check.git /opt/xhs-compliance
 
 # ② 一条命令装完
@@ -189,6 +189,21 @@ chmod +x deploy/install.sh
 | 9 | 冒烟：`--self-test` + 探测 5556 接口 |
 | 10 | 打印"还需要手工做哪几步"清单 |
 
+**想手动一步步来（或想核对脚本做了什么），按下表对照：**
+
+| install.sh 的动作 | 手动做法 |
+|---|---|
+| 装系统依赖、检查 Python 版本 | 3.1 的 ②（Python 3.12 见 0.4） |
+| 建 2G swap | 3.1 的 ③ |
+| 建目录 | 3.1 的 ⑤ |
+| clone 代码 | 3.2 |
+| 建 venv、装依赖 | 第 5 章 |
+| 部署下载器 | 4.1 → 4.2（settings.json） |
+| 生成 `/etc/xhs-compliance.env` 并写入下载器路径 | **6.3** |
+| 安装 systemd（下载器 / 每日任务 / 文件服务） | 4.3、8.1、8.4 |
+| 冒烟自检 | 第 7 章 |
+| 补 `config/local.json`、`pgy_cookies.txt` | 2.1、6.2 |
+
 常用参数：
 
 ```bash
@@ -209,9 +224,12 @@ chmod +x deploy/install.sh
 
 > 装完仍要手工补 `config/local.json` 和 `state/pgy_cookies.txt`（仓库里没有），脚本最后会把命令打出来。
 
-下面的 3.1~3.5 是**手工步骤**，用于脚本不适用（或想逐步核对）时。
+下面的 3.1、3.2 是**手工步骤**，用于脚本不适用（或想逐步核对）时。
 
+### 3.1 初始化系统（手工）：时区 / 依赖 / swap / 目录
 
+```bash
+# ① 时区（很重要：报告文件名、cron 触发都按本地时区）
 timedatectl set-timezone Asia/Shanghai
 timedatectl status | grep 'Time zone'
 
@@ -243,7 +261,7 @@ free -h
 mkdir -p /opt/xhs-compliance /opt/xhs-downloader
 ```
 
-### 3.1 传代码（git clone）
+### 3.2 传代码（git clone）
 
 代码已托管在私有仓库 `https://github.com/linzhenyu233/xhs-content-check`，
 仓库里只放代码/规则/文档（`.gitignore` 已排除密钥与运行时数据），clone 即可。
@@ -477,6 +495,7 @@ downloader:
 
 > **用 `install.sh` 部署时不用手改这个文件**：脚本会把 `settings_file` / `download_root` 写进
 > `/etc/xhs-compliance.env`（环境变量优先级更高），从而保持 `app.yaml` 干净、`git pull` 升级不冲突。
+> **手动部署**也可以走同样路子，按 6.3 建那个文件即可，效果完全一样；不建就按上面的改 `app.yaml`。
 > 代价是**手工交互执行命令前要先加载环境变量**：
 >
 > ```bash
@@ -511,37 +530,63 @@ downloader:
 
 **必须原样搬过去**，否则服务器上 `app.yaml` 里 `ai.enabled: false`、`vision.backend: heuristic` 会开始生效，检测行为从“AI 看图”退回“关键词 + 色彩统计”，结论会明显变化，且你不会收到任何提示。
 
-安全建议（可选但推荐）：把密钥从文件里挪到环境变量
+### 6.3 `/etc/xhs-compliance.env`（手动创建，推荐）
+
+不建这个文件也能跑（密钥留在 `local.json` / `settings.json` 里），但建了有三个好处：
+① 密钥不进代码目录、`chmod 600` 一把锁；② 下载器路径不用改 `app.yaml`，`git pull` 升级不冲突；
+③ 与 `install.sh` 部署出来的结构完全一致，排障时好对照。
+
+**手动步骤**
 
 ```bash
-# /etc/xhs-compliance.env   ← root:root + chmod 600
-XHS_COOKIE=web_session=xxxx; a1=xxxx
-DASHSCOPE_API_KEY=sk-xxxx
-XHS_DOWNLOADER_API=http://127.0.0.1:5556
-TZ=Asia/Shanghai
+cp /opt/xhs-compliance/deploy/xhs-compliance.env.example /etc/xhs-compliance.env
+nano /etc/xhs-compliance.env
 ```
 
-然后把 `local.json` 里的 `ai.api_key` 改成 `""`（`app.yaml` 的 `ai.api_key_env` 本来就是 `DASHSCOPE_API_KEY`），
-`downloader.cookie` 也留空，用 `XHS_COOKIE`。
+至少填/确认下面这些（其余行可以留注释）：
+
+```bash
+TZ=Asia/Shanghai
+XHS_DOWNLOADER_API=http://127.0.0.1:5556
+# Cookie 必须用单引号包起来：里面带分号，不加引号会被 shell 截断成第一个字段
+XHS_COOKIE='web_session=xxxx; a1=xxxx; webId=xxxx'
+DASHSCOPE_API_KEY=sk-xxxx                     # 开 AI 复核才需要
+
+# 这两行是关键：不写的话会退回程序默认的 Windows 路径（读不到也不报错）
+XHS_DOWNLOADER_SETTINGS=/opt/xhs-downloader/Volume/settings.json
+XHS_DOWNLOAD_ROOT=/opt/xhs-downloader/Volume/Download
+```
 
 ```bash
 chmod 600 /etc/xhs-compliance.env
-chown root:root /etc/xhs-compliance.env
+chown root:root /etc/xhs-compliance.env        # 用专用账号时：chown root:xhs
 ```
 
-（如果后面用 `--user xhs` 建了专用账号，改成 `chown root:xhs`，让服务账号可读。）
+**建了之后要配套改两处**
 
-模板见 [`deploy/xhs-compliance.env.example`](./xhs-compliance.env.example)，各 systemd 单元都用
+1. `config/app.yaml` 的 `settings_file` / `download_root` **不用再改**（环境变量优先级更高），
+   保持仓库原样，这样 `git pull` 不会冲突。想走文件配置也可以，但**二选一，别两边写不同值**。
+2. `config/local.json` 里的 `ai.api_key`、`downloader.cookie` 建议改成 `""`，交给环境变量。
+
+**手工执行命令前必须加载**，否则读到的是默认路径：
+
+```bash
+set -a; . /etc/xhs-compliance.env; set +a
+```
+
+（systemd 单元和 `xhs-compliance-daily.sh` 内部已自动加载，只有 SSH 上去手敲命令时需要。）
+
+模板见 [`deploy/xhs-compliance.env.example`](./xhs-compliance.env.example)；各 systemd 单元都用
 `EnvironmentFile=-/etc/xhs-compliance.env` 加载它（`-` 表示文件不存在也不报错）。
 
-### 6.3 两套 Cookie，别搞混
+### 6.4 两套 Cookie，别搞混
 
 | Cookie | 放哪 | 失效症状 | 有效期 |
 |---|---|---|---|
 | 小红书登录态 | `settings.json` 的 `cookie` / `XHS_COOKIE` | 单条报“作品拉取失败” | 数周到数月 |
 | 蒲公英后台 | `state/pgy_cookies.txt` | `pgy_fetch.py` 报“换链接失败”、拉不到列表 | 约 30 天 |
 
-### 6.4 2C2G 调参（建议直接改）
+### 6.5 2C2G 调参（建议直接改）
 
 ```yaml
 run:
