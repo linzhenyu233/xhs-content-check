@@ -39,6 +39,7 @@
 |---|---|---|
 | `部署到Linux服务器.md` | 本手册 | — |
 | `install.sh` | **一键部署脚本**（见 3.0） | 留在 `deploy/`，root 执行 |
+| `运行与测试命令速查.md` | 部署后的日常命令 / 测试清单 / 故障快查 | 留在 `deploy/` |
 | `xhs-downloader.service` | 下载器 API 守护 | `/etc/systemd/system/` |
 | `xhs-compliance-daily.sh` | 每日三步（拉取→巡检→推送） | 留在 `deploy/`，给 timer 调用 |
 | `xhs-compliance-daily.service` | 定时任务的一次性执行单元 | `/etc/systemd/system/` |
@@ -847,6 +848,8 @@ systemctl restart xhs-compliance-fileserver
 ---
 
 ## 附录 A：常用命令速查
+
+> 更完整的命令、测试清单、故障快查看 [`运行与测试命令速查.md`](./运行与测试命令速查.md)。
 
 ```bash
 # 服务
