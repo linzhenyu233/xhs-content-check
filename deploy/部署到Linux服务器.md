@@ -186,7 +186,7 @@ chmod +x deploy/install.sh
 | 5 | 同步/clone 代码 → 建 venv → `pip install -r requirements.txt` |
 | 6 | clone 下载器 → 用 3.12 建 venv → 装依赖 → 生成 `Volume/settings.json`（已存在不动） |
 | 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动），并写入本机实际的 `settings_file` / `download_root` |
-| 8 | 安装并启用 systemd：下载器 + 每日 timer（09:30/18:00），文件服务只装不启用 |
+| 8 | 安装并启用 systemd：下载器 + 每日 timer（09:30/18:00）；文件服务**只装不启用**（要启用加 `--with-fileserver`，见 8.4） |
 | 9 | 冒烟：`--self-test` + 探测 5556 接口 |
 | 10 | 打印"还需要手工做哪几步"清单 |
 
@@ -211,6 +211,7 @@ chmod +x deploy/install.sh
 ./deploy/install.sh --help
 
 ./deploy/install.sh --skip-downloader        # 方案 B/C：下载器在别的机器上
+./deploy/install.sh --with-fileserver        # 顺带启用 Excel 下载服务（:8099，见 8.4）
 ./deploy/install.sh --no-systemd             # 容器/无 systemd 环境，自己接 cron
 ./deploy/install.sh --dir /data/xhs --dl-dir /data/xhs-dl --user appuser
 ./deploy/install.sh --swap no                # 不创建交换文件
@@ -751,21 +752,74 @@ crontab -e     # root 的 crontab（若用了专用账号，则 crontab -u xhs -
 - 原 bat 会探 8099 并拉起文件服务 → 现在由 `xhs-compliance-fileserver.service` 常驻。
 - 脚本用 `flock` 防重叠：上一轮没跑完时第二轮直接跳过。
 
-### 8.4 Excel 下载链接（可选）
+### 8.4 Excel 下载链接（默认关闭）
 
-群里消息里的“下载 Excel”链接依赖本机只读文件服务：
+**先说结论：公网服务器上一般不要开。** `fileserver.py` 是个 60 行的
+`SimpleHTTPRequestHandler`，**零鉴权 + 目录列表**，开了等于把 `reports/daily`
+下所有日报公开（博主昵称、笔记标题、违规原因、生成时间）。
+
+#### 消息里出现打不开的链接？
+
+如果钉钉/企业微信里出现了 `http://10.x.x.x:8099/2026-11-09.xlsx` 这种点不开的链接，
+说明 `config/local.json` 里的 `notify.file_server.enabled` 还是 `true`（多半是从 Windows
+整份搬过来的），但文件服务并没有启用。**两个原因叠加**：
+
+1. 服务没启动 → 8099 没人监听
+2. `notify.file_server.host` 留空 → 程序调 `local_ip()` 取的是**内网 IP**（如 `10.1.0.4`），公网根本路由不过去
+
+先确认：
+
+```bash
+systemctl is-active xhs-compliance-fileserver      # 期望 inactive 就是这个问题
+ss -lntp | grep 8099                              # 无输出=没监听
+```
+
+#### 三选一
+
+| 选择 | 做法 | 适用 |
+|---|---|---|
+| **不要链接**（推荐） | `local.json` 里改 `"file_server": { "enabled": false }` | 大多数情况；表格自己 `scp` 下来或手动发群 |
+| 要链接 | ① `systemctl enable --now xhs-compliance-fileserver` ② `file_server.host` 填**公网 IP** ③ 云控制台防火墙放行 8099（限来源） | 内网/办公网访问 |
+| 要链接又不想开公网 | nginx 反代 + basic auth，或挂到共享盘/网盘 | 有现成 web 服务时 |
+
+**用 `install.sh` 部署的话**：
+
+```bash
+./deploy/install.sh --with-fileserver     # 启用服务，并自动把公网 IP 写进 local.json
+```
+
+`--with-fileserver` 会：
+- 从腾讯云 metadata 取公网 IP，写进 `notify.file_server.host`（取不到会提示手工填）
+- `systemctl enable --now xhs-compliance-fileserver`
+- 提醒你去防火墙放行 8099
+
+不带这个参数时，脚本会**检查 `local.json` 是否把链接打开了**，打开但服务没启用就明确告警
+（而不是像以前一样只在末尾一行带过）。
+
+#### 手工部署
 
 ```bash
 # root 执行
 cp /opt/xhs-compliance/deploy/xhs-compliance-fileserver.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now xhs-compliance-fileserver
 systemctl status xhs-compliance-fileserver --no-pager
+
+# host 必须写公网 IP，否则生成内网地址
+nano /opt/xhs-compliance/config/local.json
+#   "file_server": { "enabled": true, "port": 8099, "host": "81.71.68.149" }
 ```
 
-两个提醒：
+然后腾讯云控制台 → 轻量应用服务器 → 防火墙 → 添加规则：`TCP 8099`，
+**来源填公司出口 IP**，不要 `0.0.0.0/0`。
 
-- `fileserver.py` 默认监听 `0.0.0.0`（`58:62:xhs_compliance/fileserver.py`），**它没有任何鉴权**。要么用 `--host <内网IP>` 只绑内网，要么用防火墙限制来源，别让它裸奔在公网。
-- `local.json` 里 `notify.file_server.enabled` 必须为 `true`，否则消息里不会带链接，退化成打印本机路径。
+改完重推一次才有新链接：
+
+```bash
+python -m xhs_compliance --daily-push --daily-force
+```
+
+> 钉钉自定义机器人本来就不能发文件，这个链接只是把 xlsx 摊在一个 HTTP 目录里。
+> 不想折腾就直接关掉，`reports/daily/*.xlsx` 用 `scp` 取走即可。
 
 ---
 

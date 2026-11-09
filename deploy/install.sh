@@ -17,6 +17,7 @@
 #     --dl-dir <path>     下载器安装目录，默认 /opt/xhs-downloader
 #     --user <name>       改用专用账号运行（会 useradd 建号；不传则用 root）
 #     --skip-downloader   不装下载器（方案 B/C：下载器在别的机器上）
+#     --with-fileserver   启用 Excel 下载服务（:8099，零鉴权，默认不启用）
 #     --no-systemd        只装程序，不注册 systemd 服务
 #     --swap <size|no>    交换文件大小，默认 auto（内存 < 3.5G 且无 swap 时建 2G）
 #     -y, --yes           全部默认，不交互
@@ -33,6 +34,7 @@ RUN_USER="root"        # 默认直接用 root，不建任何账号；想用专�
 REPO_URL=""
 SKIP_DOWNLOADER=0
 SKIP_SYSTEMD=0
+WITH_FILESERVER=0
 SWAP_SIZE="auto"
 ASSUME_YES=0
 TARBALL_URL=""   # 预留：内网可用本地包代替 git
@@ -77,6 +79,7 @@ while [ $# -gt 0 ]; do
         --user)           RUN_USER="${2:-}"; shift 2 ;;
         --swap)           SWAP_SIZE="${2:-auto}"; shift 2 ;;
         --skip-downloader) SKIP_DOWNLOADER=1; shift ;;
+        --with-fileserver) WITH_FILESERVER=1; shift ;;
         --no-systemd)     SKIP_SYSTEMD=1; shift ;;
         -y|--yes)         ASSUME_YES=1; shift ;;
         -h|--help)        usage ;;
@@ -381,7 +384,60 @@ if [ "${SKIP_SYSTEMD}" -eq 0 ]; then
     else
         warn "每日任务启用失败，检查 /etc/systemd/system/xhs-compliance-daily.timer"
     fi
-    warn "文件服务单元已安装但未启用（无鉴权，需要时：systemctl enable --now xhs-compliance-fileserver）"
+
+    if [ "${WITH_FILESERVER}" -eq 1 ]; then
+        # 启用前先把公网 IP 写进 local.json：host 留空时程序取的是内网 IP，公网打不开
+        public_ip=""
+        if command -v curl >/dev/null 2>&1; then
+            public_ip="$(curl -s --max-time 3 \
+                http://metadata.tencentyun.com/latest/meta-data/public-ipv4 2>/dev/null || true)"
+        fi
+        if [ -n "${public_ip}" ] && [ -f "${APP_DIR}/config/local.json" ]; then
+            if "${APP_DIR}/.venv/bin/python" - "${APP_DIR}/config/local.json" "${public_ip}" <<'PY'
+import json, sys
+path, ip = sys.argv[1], sys.argv[2].strip()
+data = json.load(open(path, encoding='utf-8-sig'))
+fs = data.setdefault('notify', {}).setdefault('file_server', {})
+fs['enabled'] = True
+if not str(fs.get('host') or '').strip():
+    fs['host'] = ip
+json.dump(data, open(path, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+print('file_server.host =', fs.get('host'))
+PY
+            then
+                ok "已把公网 IP 写入 local.json 的 file_server.host（${public_ip}）"
+            else
+                warn "写 local.json 失败，请手工把 notify.file_server.host 设成公网 IP"
+            fi
+        else
+            warn "取不到公网 IP（非腾讯云或 metadata 不可达）"
+            warn "  请手工把 config/local.json 的 notify.file_server.host 设成服务器公网 IP"
+            warn "  否则消息里的链接是内网地址（如 http://10.1.0.4:8099/...），外网打不开"
+        fi
+        if systemctl enable --now xhs-compliance-fileserver >/dev/null 2>&1; then
+            ok "文件服务已启用（:8099，零鉴权）"
+        else
+            warn "文件服务启用失败，检查 xhs-compliance-fileserver.service"
+        fi
+        warn "还要在云控制台的防火墙放行 8099（建议只放行公司出口 IP，别 0.0.0.0/0）"
+    else
+        # 不启用时检查配置有没有把链接打开：开着就会在消息里生成一个打不开的死链
+        fs_enabled=""
+        if [ -f "${APP_DIR}/config/local.json" ] && [ -x "${APP_DIR}/.venv/bin/python" ]; then
+            fs_enabled="$("${APP_DIR}/.venv/bin/python" -c \
+                "import json;d=json.load(open('${APP_DIR}/config/local.json',encoding='utf-8-sig'));print((d.get('notify') or {}).get('file_server',{}).get('enabled'))" \
+                2>/dev/null || true)"
+        fi
+        if [ "${fs_enabled}" = "True" ]; then
+            warn "config/local.json 里 notify.file_server.enabled=true，但文件服务没启用"
+            warn "  → 推送消息里的「下载 Excel」链接会是死链（形如 http://<内网IP>:8099/...）"
+            warn "  二选一："
+            warn "    a) 不要链接：把 local.json 的 file_server.enabled 改成 false"
+            warn "    b) 要链接：重跑 ./deploy/install.sh --with-fileserver，并用防火墙放行 8099"
+        else
+            ok "文件服务未启用（配置里也是关的，推送消息不会带下载链接）"
+        fi
+    fi
 fi
 
 # ---------------------------------------------------------------- 冒烟自检
