@@ -181,7 +181,7 @@ chmod +x deploy/install.sh
 | 1 | 识别发行版/架构/内存，缺 `ffmpeg git curl rsync` 就装（apt / dnf 自适应，RHEL 系自动装 EPEL） |
 | 2 | 挑 Python：检测程序 ≥3.10、下载器 ≥3.12，缺 3.12 直接报错并给补装命令 |
 | 3 | 内存 <3.5G 且无 swap 时建 2G 交换文件 |
-| 4 | 建 `xhs` 账号与 `/opt/xhs-compliance`、`/opt/xhs-downloader` |
+| 4 | 建目录 `/opt/xhs-compliance`、`/opt/xhs-downloader`（**默认以 root 运行，不建任何账号**） |
 | 5 | 同步/clone 代码 → 建 venv → `pip install -r requirements.txt` |
 | 6 | clone 下载器 → 用 3.12 建 venv → 装依赖 → 生成 `Volume/settings.json`（已存在不动） |
 | 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动） |
@@ -200,6 +200,9 @@ chmod +x deploy/install.sh
 ./deploy/install.sh --swap no                # 不创建交换文件
 ./deploy/install.sh -y                       # 全程不交互
 ```
+
+**运行身份：默认直接用 root，不创建任何账号**（systemd 单元里的 `User=` 是注释状态）。
+只有显式传 `--user <name>` 才会 `useradd` 建号并把单元里的 `User=` 放开。
 
 脚本**重复执行安全**：已存在的 venv、`settings.json`、`/etc/xhs-compliance.env` 都不会被覆盖；
 代码同步时排除 `reports/ alarms/ state/ logs/ out/ inbox/* config/local.json .venv`，不会碰已有数据。
@@ -233,12 +236,11 @@ mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 free -h
 
-# ④ 专用账号（不建议用 root 跑业务）
-useradd -m -s /bin/bash xhs
+# ④ 专用账号（可选；不建就用 root 跑）
+#    useradd -m -s /bin/bash xhs
 
 # ⑤ 目录规划
 mkdir -p /opt/xhs-compliance /opt/xhs-downloader
-chown -R xhs:xhs /opt/xhs-compliance /opt/xhs-downloader
 ```
 
 ### 3.1 传代码（git clone）
@@ -270,7 +272,6 @@ chmod 600 /root/.ssh/config
 ```bash
 mkdir -p /opt
 git clone git@github.com-xhs:linzhenyu233/xhs-content-check.git /opt/xhs-compliance
-chown -R xhs:xhs /opt/xhs-compliance
 ```
 
 不想配 key 就用 PAT（把 Token 当密码，注意别提交进仓库）：
@@ -285,20 +286,19 @@ git clone https://<你的账号>:<PAT>@github.com/linzhenyu233/xhs-content-check
 
 ```bash
 # 在 Windows 上执行（路径相对 c:\Users\zssj\PycharmProjects\自动化检测预警）
-scp state/pgy_cookies.txt xhs@<服务器IP>:/opt/xhs-compliance/state/
-scp config/local.json     xhs@<服务器IP>:/opt/xhs-compliance/config/
+scp state/pgy_cookies.txt root@<服务器IP>:/opt/xhs-compliance/state/
+scp config/local.json     root@<服务器IP>:/opt/xhs-compliance/config/
 ```
 
 （可选）带上历史账本，避免服务器首次运行时把历史违规重推一遍：
 
 ```powershell
-scp state/seen.json state/inbox_seen.json state/ai_cache.json xhs@<服务器IP>:/opt/xhs-compliance/state/
+scp state/seen.json state/inbox_seen.json state/ai_cache.json root@<服务器IP>:/opt/xhs-compliance/state/
 ```
 
 **④ 建运行时目录并核对**
 
 ```bash
-sudo -iu xhs
 cd /opt/xhs-compliance
 mkdir -p inbox reports alarms state logs
 ls config/                 # app.yaml rules.yaml local.json（local.json 来自 ③）
@@ -319,12 +319,12 @@ cd c:\Users\zssj\PycharmProjects\自动化检测预警
 tar -czf $env:TEMP\xhs-deploy.tar.gz `
     xhs_compliance config tools fixtures deploy `
     requirements.txt pyproject.toml README.md 操作手册.md
-scp $env:TEMP\xhs-deploy.tar.gz xhs@<服务器IP>:/tmp/
+scp $env:TEMP\xhs-deploy.tar.gz root@<服务器IP>:/tmp/
 ```
 
 ```bash
 # 服务器
-sudo -iu xhs && cd /opt/xhs-compliance
+cd /opt/xhs-compliance
 tar -xzf /tmp/xhs-deploy.tar.gz && mkdir -p inbox reports alarms state logs
 ```
 </details>
@@ -338,7 +338,6 @@ tar -xzf /tmp/xhs-deploy.tar.gz && mkdir -p inbox reports alarms state logs
 下载器要求 **Python ≥ 3.12**（`pyproject.toml` 里写死），依赖里有 `curl-cffi`、`textual`、`fastapi`、`uvicorn`，全部是纯轮子，x86_64 / aarch64 都可直接装。
 
 ```bash
-sudo -iu xhs
 cd /opt/xhs-downloader
 
 git clone --depth 1 https://github.com/JoeanAmier/XHS-Downloader.git .
@@ -433,7 +432,6 @@ docker run -d --name xhs-downloader \
 ## 5. 部署检测程序
 
 ```bash
-sudo -iu xhs
 cd /opt/xhs-compliance
 
 python3 -m venv .venv
@@ -505,7 +503,7 @@ downloader:
 安全建议（可选但推荐）：把密钥从文件里挪到环境变量
 
 ```bash
-# /etc/xhs-compliance.env   ← chmod 600，属主 root:xhs
+# /etc/xhs-compliance.env   ← root:root + chmod 600
 XHS_COOKIE=web_session=xxxx; a1=xxxx
 DASHSCOPE_API_KEY=sk-xxxx
 XHS_DOWNLOADER_API=http://127.0.0.1:5556
@@ -517,8 +515,10 @@ TZ=Asia/Shanghai
 
 ```bash
 chmod 600 /etc/xhs-compliance.env
-chown root:xhs /etc/xhs-compliance.env
+chown root:root /etc/xhs-compliance.env
 ```
+
+（如果后面用 `--user xhs` 建了专用账号，改成 `chown root:xhs`，让服务账号可读。）
 
 模板见 [`deploy/xhs-compliance.env.example`](./xhs-compliance.env.example)，各 systemd 单元都用
 `EnvironmentFile=-/etc/xhs-compliance.env` 加载它（`-` 表示文件不存在也不报错）。
@@ -616,7 +616,6 @@ Linux 上二选一。
 ```bash
 cd /opt/xhs-compliance
 chmod +x deploy/xhs-compliance-daily.sh
-chown xhs:xhs deploy/xhs-compliance-daily.sh
 
 cp deploy/xhs-compliance-daily.service deploy/xhs-compliance-daily.timer /etc/systemd/system/
 systemctl daemon-reload
@@ -638,7 +637,7 @@ tail -n 50 /opt/xhs-compliance/logs/daily_push.log
 ### 8.2 cron（简单版）
 
 ```bash
-crontab -e     # 用 xhs 账号
+crontab -e     # root 的 crontab（若用了专用账号，则 crontab -u xhs -e）
 30 9  * * * /opt/xhs-compliance/deploy/xhs-compliance-daily.sh
 0  18 * * * /opt/xhs-compliance/deploy/xhs-compliance-daily.sh
 ```

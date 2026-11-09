@@ -3,17 +3,19 @@
 # 小红书内容合规预警 —— 一键部署脚本（Linux）
 #
 # 适用：Ubuntu 24.04 / 22.04、Debian 12、Rocky/Alma 9
-# 做什么：装系统依赖 → 建账号目录 → 部署检测程序 → 部署下载器 → 写配置
+# 做什么：装系统依赖 → 建目录 → 部署检测程序 → 部署下载器 → 写配置
 #         → 装 systemd 单元 → 冒烟自检
 #
+# 运行身份：默认直接用 root，不创建任何账号
+#
 # 用法（在仓库目录里执行，推荐）：
-#     sudo ./deploy/install.sh
+#     ./deploy/install.sh
 #
 # 常用参数：
 #     --repo-url <url>    没有本地仓库时，先从该地址 clone（私有仓库需先配好凭证）
 #     --dir <path>        检测程序安装目录，默认 /opt/xhs-compliance
 #     --dl-dir <path>     下载器安装目录，默认 /opt/xhs-downloader
-#     --user <name>       运行账号，默认 xhs
+#     --user <name>       改用专用账号运行（会 useradd 建号；不传则用 root）
 #     --skip-downloader   不装下载器（方案 B/C：下载器在别的机器上）
 #     --no-systemd        只装程序，不注册 systemd 服务
 #     --swap <size|no>    交换文件大小，默认 auto（内存 < 3.5G 且无 swap 时建 2G）
@@ -27,7 +29,7 @@ set -Eeuo pipefail
 
 APP_DIR="/opt/xhs-compliance"
 DL_DIR="/opt/xhs-downloader"
-RUN_USER="xhs"
+RUN_USER="root"        # 默认直接用 root，不建任何账号；想用专用账号传 --user <name>
 REPO_URL=""
 SKIP_DOWNLOADER=0
 SKIP_SYSTEMD=0
@@ -50,10 +52,19 @@ ok()   { printf '%s  ok  %s%s\n' "${C_G}" "$*" "${C_0}"; }
 warn() { printf '%s warn %s%s\n' "${C_Y}" "$*" "${C_0}" >&2; }
 die()  { printf '%s fail %s%s\n' "${C_R}" "$*" "${C_0}" >&2; exit 1; }
 
+# 以目标账号执行命令：RUN_USER=root 时直接跑，不建账号也不降权
+as_user() {
+    if [ "${RUN_USER}" = "root" ]; then
+        "$@"
+    else
+        runuser -u "${RUN_USER}" -- "$@"
+    fi
+}
+
 trap 'die "第 ${LINENO} 行执行失败：${BASH_COMMAND}"' ERR
 
 usage() {
-    sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    awk 'NR>2 { if ($0 ~ /^# =+ *$/) exit; sub(/^# ?/,""); print }' "${BASH_SOURCE[0]}"
     exit 0
 }
 
@@ -177,9 +188,11 @@ if [ "${SWAP_SIZE}" != "no" ] && [ "${SWAP_SIZE}" != "0" ]; then
 fi
 
 # ---------------------------------------------------------------- 账号/目录
-step "准备运行账号与目录"
+step "准备运行身份与目录"
 
-if ! id -u "${RUN_USER}" >/dev/null 2>&1; then
+if [ "${RUN_USER}" = "root" ]; then
+    ok "直接以 root 运行，不创建任何账号（想用专用账号：--user <name>）"
+elif ! id -u "${RUN_USER}" >/dev/null 2>&1; then
     useradd -m -s /bin/bash "${RUN_USER}"
     ok "已创建账号 ${RUN_USER}"
 else
@@ -221,14 +234,14 @@ mkdir -p inbox reports alarms state logs
 chown -R "${RUN_USER}:${RUN_USER}" "${APP_DIR}"
 
 if [ ! -x "${APP_DIR}/.venv/bin/python" ]; then
-    runuser -u "${RUN_USER}" -- "${APP_PY}" -m venv "${APP_DIR}/.venv"
+    as_user "${APP_PY}" -m venv "${APP_DIR}/.venv"
     ok "已创建 venv（${APP_PY}）"
 else
     ok "venv 已存在，复用"
 fi
 
-runuser -u "${RUN_USER}" -- "${APP_DIR}/.venv/bin/python" -m pip install -q --upgrade pip
-runuser -u "${RUN_USER}" -- "${APP_DIR}/.venv/bin/python" -m pip install -q -r "${APP_DIR}/requirements.txt"
+as_user "${APP_DIR}/.venv/bin/python" -m pip install -q --upgrade pip
+as_user "${APP_DIR}/.venv/bin/python" -m pip install -q -r "${APP_DIR}/requirements.txt"
 ok "Python 依赖已安装"
 
 # ---------------------------------------------------------------- 下载器
@@ -249,9 +262,9 @@ if [ "${SKIP_DOWNLOADER}" -eq 0 ]; then
     chown -R "${RUN_USER}:${RUN_USER}" "${DL_DIR}"
 
     if [ ! -x "${DL_DIR}/.venv/bin/python" ]; then
-        runuser -u "${RUN_USER}" -- "${DL_PY}" -m venv "${DL_DIR}/.venv"
-        runuser -u "${RUN_USER}" -- "${DL_DIR}/.venv/bin/python" -m pip install -q --upgrade pip
-        runuser -u "${RUN_USER}" -- "${DL_DIR}/.venv/bin/python" -m pip install -q -r "${DL_DIR}/requirements.txt"
+        as_user "${DL_PY}" -m venv "${DL_DIR}/.venv"
+        as_user "${DL_DIR}/.venv/bin/python" -m pip install -q --upgrade pip
+        as_user "${DL_DIR}/.venv/bin/python" -m pip install -q -r "${DL_DIR}/requirements.txt"
         ok "下载器依赖已安装（${DL_PY}）"
     else
         ok "下载器 venv 已存在，复用"
@@ -310,9 +323,11 @@ if [ "${SKIP_SYSTEMD}" -eq 0 ]; then
         dst="/etc/systemd/system/${name}"
         sed -e "s#/opt/xhs-compliance#${APP_DIR}#g" \
             -e "s#/opt/xhs-downloader#${DL_DIR}#g" \
-            -e "s/^User=xhs$/User=${RUN_USER}/" \
-            -e "s/^Group=xhs$/Group=${RUN_USER}/" \
             "${src}" > "${dst}"
+        # 单元里 User/Group 默认是注释掉的（= root 运行）；指定了账号才放开
+        if [ "${RUN_USER}" != "root" ]; then
+            sed -i -e "s/^#User=.*/User=${RUN_USER}/" -e "s/^#Group=.*/Group=${RUN_USER}/" "${dst}"
+        fi
         chmod 644 "${dst}"
         ok "安装 ${name}"
     }
@@ -348,7 +363,7 @@ fi
 # ---------------------------------------------------------------- 冒烟自检
 step "冒烟自检"
 
-if runuser -u "${RUN_USER}" -- "${APP_DIR}/.venv/bin/python" -m xhs_compliance --self-test >/tmp/xhs-selftest.log 2>&1; then
+if as_user "${APP_DIR}/.venv/bin/python" -m xhs_compliance --self-test >/tmp/xhs-selftest.log 2>&1; then
     ok "离线自检通过（--self-test）"
 else
     warn "离线自检失败，日志见 /tmp/xhs-selftest.log（通常是缺 fixtures/ 或依赖没装全）"
@@ -400,6 +415,10 @@ cat <<EOF
        systemctl list-timers xhs-compliance-daily.timer
        systemctl start xhs-compliance-daily.service
        tail -f ${APP_DIR}/logs/daily_push.log
+
+  运行身份：${RUN_USER}
+       所有产物（reports/ state/ 下载素材）属主都是 ${RUN_USER}。
+       以后想改成专用账号，先 chown -R <账号> ${APP_DIR} ${DL_DIR}，再改单元里的 User/Group。
 
 EOF
 

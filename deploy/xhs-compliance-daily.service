@@ -8,8 +8,9 @@ Requires=xhs-downloader.service
 
 [Service]
 Type=oneshot
-User=xhs
-Group=xhs
+# 运行身份：不写 User/Group 即 root（默认）
+#User=xhs
+#Group=xhs
 WorkingDirectory=/opt/xhs-compliance
 
 EnvironmentFile=-/etc/xhs-compliance.env
