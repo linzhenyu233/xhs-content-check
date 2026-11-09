@@ -304,6 +304,18 @@ if [ ! -f "${ENV_FILE}" ]; then
     else
         printf 'TZ=Asia/Shanghai\nXHS_DOWNLOADER_API=http://127.0.0.1:5556\n' > "${ENV_FILE}"
     fi
+
+    # 把本机实际路径写进去：settings_file 的默认值还是 Windows 那套目录，Linux 上读不到
+    #（读不到不会报错，只是 cookie/下载目录全拿不到，排查起来很费劲）
+    if [ "${SKIP_DOWNLOADER}" -eq 0 ]; then
+        {
+            echo ''
+            echo '# ---- install.sh 自动填充（本机实际路径，覆盖 app.yaml）----'
+            echo "XHS_DOWNLOADER_SETTINGS=${DL_DIR}/Volume/settings.json"
+            echo "XHS_DOWNLOAD_ROOT=${DL_DIR}/Volume/Download"
+        } >> "${ENV_FILE}"
+    fi
+
     chown "root:${RUN_USER}" "${ENV_FILE}"
     chmod 600 "${ENV_FILE}"
     ok "已创建 ${ENV_FILE}（chmod 600），请填入 XHS_COOKIE / DASHSCOPE_API_KEY"
@@ -397,12 +409,14 @@ cat <<EOF
          scp config/local.json     ${RUN_USER}@<服务器IP>:${APP_DIR}/config/
          scp state/pgy_cookies.txt ${RUN_USER}@<服务器IP>:${APP_DIR}/state/
 
-  3) 核对下载根目录（config/app.yaml 的 downloader.download_root）
-       ${DL_DIR}/Volume/Download
-       然后重启下载器：systemctl restart xhs-downloader
+  3) 下载根目录已写进 ${ENV_FILE}
+       XHS_DOWNLOADER_SETTINGS=${DL_DIR}/Volume/settings.json
+       XHS_DOWNLOAD_ROOT=${DL_DIR}/Volume/Download
+       改过 settings.json 里的 work_path 的话，记得同步这两行，再 systemctl restart xhs-downloader
 
-  4) 验证（按顺序）
+  4) 验证（按顺序；先加载环境变量，否则会退回 app.yaml 的 Windows 默认路径）
        cd ${APP_DIR} && . .venv/bin/activate
+       set -a; . ${ENV_FILE}; set +a
        python -m xhs_compliance --list-rules
        python -m xhs_compliance "<一条真实笔记链接>"
        python -m xhs_compliance --inbox --list-inbox

@@ -119,6 +119,8 @@ DEFAULTS = {
 # 环境变量 -> 配置路径
 ENV_MAP = {
     "XHS_DOWNLOADER_API": "downloader.api_base",
+    # 下载器自己的 settings.json 路径：Linux 上不再是 XHS-Downloader(1)/...
+    "XHS_DOWNLOADER_SETTINGS": "downloader.settings_file",
     "XHS_DOWNLOAD_ROOT": "downloader.download_root",
     "XHS_COOKIE": "downloader.cookie",
     "COMPLIANCE_EXPECT": "detect.expect",

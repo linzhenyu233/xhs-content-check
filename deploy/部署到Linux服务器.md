@@ -184,7 +184,7 @@ chmod +x deploy/install.sh
 | 4 | 建目录 `/opt/xhs-compliance`、`/opt/xhs-downloader`（**默认以 root 运行，不建任何账号**） |
 | 5 | 同步/clone 代码 → 建 venv → `pip install -r requirements.txt` |
 | 6 | clone 下载器 → 用 3.12 建 venv → 装依赖 → 生成 `Volume/settings.json`（已存在不动） |
-| 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动） |
+| 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动），并写入本机实际的 `settings_file` / `download_root` |
 | 8 | 安装并启用 systemd：下载器 + 每日 timer（09:30/18:00），文件服务只装不启用 |
 | 9 | 冒烟：`--self-test` + 探测 5556 接口 |
 | 10 | 打印"还需要手工做哪几步"清单 |
@@ -475,6 +475,17 @@ downloader:
 
 `start_bat` 留空的原因：它只在 Windows 版“下载器没开就帮你拉起”的逻辑里用到，服务器上由 systemd 负责开机自启。
 
+> **用 `install.sh` 部署时不用手改这个文件**：脚本会把 `settings_file` / `download_root` 写进
+> `/etc/xhs-compliance.env`（环境变量优先级更高），从而保持 `app.yaml` 干净、`git pull` 升级不冲突。
+> 代价是**手工交互执行命令前要先加载环境变量**：
+>
+> ```bash
+> set -a; . /etc/xhs-compliance.env; set +a
+> cd /opt/xhs-compliance && .venv/bin/python -m xhs_compliance --list-rules
+> ```
+>
+> `deploy/xhs-compliance-daily.sh` 和 systemd 服务已经自动做了这一步，只有你 SSH 上去手敲命令时才需要。
+
 ### 6.2 `config/local.json`：真正生效的那层
 
 现有 Windows 机器上的内容（已确认）：
@@ -560,6 +571,10 @@ ai:
 ```bash
 cd /opt/xhs-compliance
 . .venv/bin/activate
+
+# 加载部署时写进环境的配置（settings_file / download_root / cookie / AI Key）
+# 不加载的话，下载器路径会退回 app.yaml 的默认值（Windows 路径），取数会失败
+set -a; . /etc/xhs-compliance.env; set +a
 
 # ① 下载器接口是否连通（探测地址与程序 ping() 一致，期望 200）
 curl -s -o /dev/null -w 'downloader=%{http_code}\n' http://127.0.0.1:5556/openapi.json
