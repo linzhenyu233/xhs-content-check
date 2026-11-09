@@ -860,6 +860,7 @@ systemctl restart xhs-compliance-fileserver
 | 定时任务没跑 | 时区不对 / timer 未 enable | `timedatectl`、`systemctl list-timers`、`journalctl -u xhs-compliance-daily` |
 | 抽帧全部降级 | 服务器没 ffmpeg 或不在 PATH | `apt install ffmpeg`，或 `media.ffmpeg` 写绝对路径 |
 | 所有笔记“作品拉取失败”，下载器日志是 `POST /xhs/detail 403` | **XHS-Downloader ≥2.8 的 API 要 Bearer 令牌**，`XHS_DOWNLOADER_TOKEN` 没配 | 见 4.1 末尾：生成令牌写入 `/etc/xhs-compliance.env` 后重跑 |
+| 部分笔记报 `下载器内部错误（HTTP 500）` | 下载器处理该作品时内部异常（小红书返回空响应/风控），多因作品已删或仅自己可见 | 程序已自动重试 2 次（`downloader.retries`，环境变量 `XHS_DOWNLOADER_RETRIES`），重试仍失败就当该条已失效；失败不记账，下次自动再试 |
 
 ---
 

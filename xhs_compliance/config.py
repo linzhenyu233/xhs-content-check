@@ -42,6 +42,8 @@ DEFAULTS = {
         # XHS-Downloader 2.8 起 api 模式要求 Bearer 令牌（下载器启动日志里打印的那个）
         # 留空 = 不带 Authorization 头（只适用于 2.8 之前的版本）
         "api_token": "",
+        # 下载器偶发 500（内部 JSONDecodeError）或超时，重试次数；0 = 不重试
+        "retries": 2,
         "timeout": 180,
         "start_bat": "XHS-Downloader(1)/XHS-Downloader/start_web.bat",
     },
@@ -126,6 +128,7 @@ ENV_MAP = {
     "XHS_DOWNLOADER_SETTINGS": "downloader.settings_file",
     # 2.8 起 api 模式的 Bearer 令牌
     "XHS_DOWNLOADER_TOKEN": "downloader.api_token",
+    "XHS_DOWNLOADER_RETRIES": "downloader.retries",
     "XHS_DOWNLOAD_ROOT": "downloader.download_root",
     "XHS_COOKIE": "downloader.cookie",
     "COMPLIANCE_EXPECT": "detect.expect",

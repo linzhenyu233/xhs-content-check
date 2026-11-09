@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 
@@ -91,16 +92,19 @@ class XhsDownloaderClient:
     """
 
     def __init__(self, base: str = "http://127.0.0.1:5556", timeout: int = 180,
-                 cookie: str = "", token: str = ""):
+                 cookie: str = "", token: str = "", retries: int = 2):
         self.base = base.rstrip("/")
         self.timeout = timeout
         self.cookie = cookie or ""
         # 2.8 起 api 模式要求 Authorization: Bearer <鉴权令牌>（下载器启动日志里打印的那个）
         self.token = str(token or "").strip()
+        # 下载器偶发 500（内部 JSONDecodeError）/ 偶发超时，重试一两次大多能成
+        self.retries = max(0, int(retries))
 
     def start_hint(self) -> str:
-        return ("下载器 API 没连上（%s）。请先双击 XHS-Downloader 目录下的 start_web.bat "
-                "启动 api 模式，或设置环境变量 XHS_DOWNLOADER_API 指到别的地址。" % self.base)
+        return ("下载器 API 没连上（%s）。请先确认下载器在跑：Linux 用 "
+                "systemctl status xhs-downloader；Windows 双击 start_web.bat。"
+                "地址可通过环境变量 XHS_DOWNLOADER_API 覆盖。" % self.base)
 
     def ping(self) -> bool:
         try:
@@ -119,25 +123,41 @@ class XhsDownloaderClient:
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        request = urllib.request.Request(self.base + "/xhs/detail", data=body, headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as resp:
-                result = json.loads(resp.read().decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:      # 必须放在 URLError 之前（它是子类）
-            if exc.code == 403:
-                raise SourceError(
-                    "下载器接口返回 403（鉴权失败）。XHS-Downloader 2.8 起 api 模式要求 "
-                    "Authorization: Bearer <鉴权令牌>：令牌在下载器启动日志里"
-                    "（journalctl -u xhs-downloader | grep -A2 鉴权令牌，两行拼起来），"
-                    "写进 /etc/xhs-compliance.env 的 XHS_DOWNLOADER_TOKEN 后重跑本命令。"
-                ) from exc
-            raise SourceError("下载器接口返回 HTTP %d %s（%s）"
-                              % (exc.code, exc.reason, self.base)) from exc
-        except urllib.error.URLError as exc:
-            raise SourceError("%s（%s）" % (self.start_hint(), exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - 网络层异常统一转成 SourceError
-            raise SourceError("调用下载器接口失败: %r" % exc) from exc
-        return result or {}
+
+        attempt = 0
+        last = ""
+        while True:
+            attempt += 1
+            try:
+                request = urllib.request.Request(self.base + "/xhs/detail",
+                                                 data=body, headers=headers)
+                with urllib.request.urlopen(request, timeout=self.timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8", "replace")) or {}
+            except urllib.error.HTTPError as exc:   # 必须放在 URLError 之前（它是子类）
+                if exc.code == 403:
+                    raise SourceError(
+                        "下载器接口返回 403（鉴权失败）。XHS-Downloader 2.8 起 api 模式要求 "
+                        "Authorization: Bearer <鉴权令牌>：令牌在下载器启动日志里"
+                        "（journalctl -u xhs-downloader | grep -A2 鉴权令牌，两行拼起来），"
+                        "写进 /etc/xhs-compliance.env 的 XHS_DOWNLOADER_TOKEN 后重跑本命令。"
+                    ) from exc
+                if exc.code < 500:
+                    # 4xx 是确定性错误（URL/参数/鉴权），重试没意义
+                    raise SourceError("下载器接口返回 HTTP %d %s（%s）"
+                                      % (exc.code, exc.reason, self.base)) from exc
+                last = ("下载器内部错误（HTTP %d）：多因小红书返回空响应/被风控，"
+                        "该条作品本身多半已失效" % exc.code)
+            except urllib.error.URLError as exc:
+                last = "%s（%s）" % (self.start_hint(), exc)
+            except json.JSONDecodeError as exc:
+                last = "下载器返回的不是 JSON（%s），通常是内部异常后吐了空响应" % exc
+            except Exception as exc:  # noqa: BLE001 - 网络层异常统一转成 SourceError
+                raise SourceError("调用下载器接口失败: %r" % exc) from exc
+
+            if attempt > self.retries:
+                raise SourceError("%s。已尝试 %d 次仍失败（%s）"
+                                  % (last, attempt, self.base))
+            time.sleep(min(2 ** (attempt - 1), 5))   # 1s、2s、4s…
 
     def fetch_note(self, url: str, download: bool = True, skip: bool = False) -> NoteContent:
         result = self.detail(url, download=download, skip=skip)
@@ -297,7 +317,8 @@ class Loader:
         self.client = XhsDownloaderClient(base=str(cfg.get("downloader.api_base")),
                                           timeout=int(cfg.get("downloader.timeout", 180)),
                                           cookie=cfg.cookie(),
-                                          token=str(cfg.get("downloader.api_token") or ""))
+                                          token=str(cfg.get("downloader.api_token") or ""),
+                                          retries=int(cfg.get("downloader.retries", 2)))
         self.db = LocalDbSource(self.root / "ExploreData.db")
         self.local = LocalDirSource(self.root)
         self.fixtures = FixtureSource(cfg.root / "fixtures")
