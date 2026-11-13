@@ -43,6 +43,54 @@ ts() { date '+%F %T'; }
 
 log_line() { echo "[$(ts)] $*" >> "${LOG}"; }
 
+# ---- 前置检查：下载器接口 ----
+# 服务本身由 systemd 保活（Restart=always），但“进程在、接口坏”（卡死/鉴权失效）
+# systemd 是看不出来的，所以每轮开始前主动探一次，能救就救，救不了就明确记一笔。
+API_BASE="${XHS_DOWNLOADER_API:-http://127.0.0.1:5556}"
+
+probe_api() {
+    "${VENV_PY}" - "$1" >/dev/null 2>&1 <<'PY'
+import sys, urllib.request
+url = sys.argv[1].rstrip("/") + "/openapi.json"
+try:
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        sys.exit(0 if resp.status == 200 else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
+if probe_api "${API_BASE}"; then
+    log_line "[pre] 下载器接口正常：${API_BASE}"
+else
+    log_line "[pre] 下载器接口无响应：${API_BASE}"
+    case "${API_BASE}" in
+        *127.0.0.1*|*localhost*)
+            if systemctl cat xhs-downloader >/dev/null 2>&1; then
+                log_line "[pre] 重启 xhs-downloader"
+                systemctl restart xhs-downloader
+                waited=0
+                while [ "${waited}" -lt 30 ]; do
+                    sleep 3
+                    waited=$((waited + 3))
+                    if probe_api "${API_BASE}"; then
+                        log_line "[pre] 重启后接口恢复（等待 ${waited}s）"
+                        break
+                    fi
+                done
+            else
+                log_line "[pre] 没有 xhs-downloader.service，跳过重启"
+            fi
+            ;;
+        *)
+            log_line "[pre] 下载器在别的机器上，跳过本地重启"
+            ;;
+    esac
+    if ! probe_api "${API_BASE}"; then
+        log_line "[pre] 仍不可用：本轮检测大概率全部失败，请检查下载器与 Cookie"
+    fi
+fi
+
 run_step() {
     local label="$1"; shift
     log_line "[${label}] 开始：$*"
