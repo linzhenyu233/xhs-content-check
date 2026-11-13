@@ -831,7 +831,7 @@ python -m xhs_compliance --daily-push --daily-force
 |---|---|
 | `reports/scan-YYYYMMDD.jsonl` | 全量留痕（含 PASS） |
 | `alarms/alarm-YYYYMMDD.jsonl` `.md` | 违规告警 |
-| `reports/daily/YYYY-MM-DD.md` `.xlsx` | 每日汇总 |
+| `reports/daily/YYYY-MM-DD.md` / `内容合规预警_YYYY-MM-DD.xlsx` | 每日汇总 |
 | `logs/daily_push.log` | 定时任务日志 |
 | `state/*.json` | 去重账本、AI 缓存、推送水位 |
 | `journalctl -u xhs-downloader` | 下载器日志 |

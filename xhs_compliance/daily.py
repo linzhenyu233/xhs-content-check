@@ -26,12 +26,16 @@ import time
 
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from . import labels
 from .models import ALERT, PASS, WARN
 
 DAY_FILE_FMT = "%Y%m%d"
 DAY_HUMAN_FMT = "%Y-%m-%d"
+
+# Excel 文件名：带业务含义，群里下载下来一眼知道是什么（只写日期很难认）
+XLSX_PREFIX = "内容合规预警"
 
 # 钉钉单条 markdown 约 2 万字节上限：每片 30 行足够安全，又能一次看完
 ROWS_PER_MESSAGE = 30
@@ -354,7 +358,7 @@ def write_xlsx(cfg, human_day: str, records: list) -> Path:
     sheet.column_dimensions["A"].width = 12
     sheet.column_dimensions["B"].width = 16
 
-    path = daily_dir(cfg) / ("%s.xlsx" % human_day)
+    path = daily_dir(cfg) / ("%s_%s.xlsx" % (XLSX_PREFIX, human_day))
     wb.save(path)
     return path
 
@@ -370,7 +374,8 @@ def excel_url(cfg, filename: str) -> str:
     from .fileserver import local_ip
     host = str(cfg.get("notify.file_server.host") or "").strip() or local_ip()
     port = int(cfg.get("notify.file_server.port", 8099))
-    return "http://%s:%d/%s" % (host, port, filename)
+    # 文件名含中文，必须 percent-encode，否则钉钉/浏览器可能把链接截断
+    return "http://%s:%d/%s" % (host, port, quote(filename))
 
 
 def _state_path(cfg) -> Path:
