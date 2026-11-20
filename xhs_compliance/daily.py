@@ -168,6 +168,8 @@ def row_of(record: dict) -> dict:
         "url": str(note.get("url") or "").strip(),
         "title": str(note.get("title") or "").strip() or "(无标题)",
         "author": str(note.get("author_name") or "").strip() or "-",
+        "kind": str(note.get("kind") or "").strip() or "-",
+        "publish_time": str(note.get("publish_time") or "").strip().replace("_", " ") or "-",
         "verdict": str(record.get("verdict") or PASS),
         "verdict_cn": labels.verdict(record.get("verdict")),
         "type": violation_type(record),
@@ -326,23 +328,25 @@ def write_xlsx(cfg, human_day: str, records: list) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "检查记录"
-    ws.append(["序号", "状态", "违规类型 / 原因", "作品标题", "作者", "作品链接", "检测时间"])
+    ws.append(["序号", "状态", "违规类型 / 原因", "类型", "作品标题", "作者",
+               "发布时间", "作品链接", "检测时间"])
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="305496")
         cell.alignment = Alignment(horizontal="center", vertical="center")
     for index, row in enumerate(rows, start=1):
-        ws.append([index, row["verdict_cn"], row["type"], row["title"],
-                   row["author"], row["url"] or row["note_id"], row["scanned_at"]])
+        ws.append([index, row["verdict_cn"], row["type"], row["kind"], row["title"],
+                   row["author"], row["publish_time"], row["url"] or row["note_id"],
+                   row["scanned_at"]])
         # 作品链接做成可点超链接：人工复查时一键打开原帖
-        cell = ws.cell(row=index + 1, column=6)
+        cell = ws.cell(row=index + 1, column=8)
         if row["url"]:
             cell.hyperlink = row["url"]
             cell.style = "Hyperlink"
-    for col, width in zip("ABCDEFG", [6, 8, 46, 34, 20, 62, 20]):
+    for col, width in zip("ABCDEFGHI", [6, 8, 40, 8, 34, 20, 20, 55, 20]):
         ws.column_dimensions[col].width = width
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = "A1:G%d" % (len(rows) + 1)
+    ws.auto_filter.ref = "A1:I%d" % (len(rows) + 1)
     fills = {ALERT: PatternFill("solid", fgColor="FFC7CE"),
              WARN: PatternFill("solid", fgColor="FFEB9C")}
     for index, row in enumerate(rows, start=2):
