@@ -120,19 +120,19 @@ class Detector:
             from .labels import field as field_cn
             detail = "、".join("%s（%s）" % (h.term, field_cn(h.field_name))
                               for h in forbidden_hits[:5])
-            # 只命中泛词「黄金」、同时文案里明确有钻石相关表述：
-            # 多半是"黄金婚戒"这类材质/标题用词（金托钻戒），并不是真卖黄金。
+            # 只命中「黄金/金戒指」这类材质词、同时文案里明确有钻石相关表述：
+            # 「金托钻戒」「18K金镶钻」本来就是金+钻的组合产品，不是真卖黄金。
             # 这种情况转人工（有画面证据时会更早走"画面优先"直接 PASS）。
             strong = [h for h in forbidden_hits if h.term not in WEAK_FORBIDDEN]
             if not strong and len(distinct_positive) >= self.min_positive:
                 levels.append(WARN)
                 result.reasons.append(
-                    "只命中泛词「黄金」（%s），同时又有%s相关表述，"
-                    "疑似金托钻戒或标题用词不当，转人工确认"
+                    "只命中「%s」这类材质/工艺词，同时又有%s相关表述，"
+                    "疑似金镶钻组合品类，转人工确认"
                     % (detail, category.label))
-                result.advice = ("文案里的「黄金」更像材质或标题用词；若实物是钻戒，"
-                                 "建议把标题改成「18K金钻戒 / 金色婚戒」等，"
-                                 "避免被平台判为黄金类内容。")
+                result.advice = ("文案里的「金」是材质描述（金托/金镶钻）；"
+                                 "若实物确为金镶钻，可补一句「18K金镶钻」把材质说清楚，"
+                                 "避免被平台当作纯黄金内容。")
             else:
                 levels.append(ALERT)
                 result.reasons.append("命中禁止品类词：%s" % detail)
@@ -200,14 +200,22 @@ class Detector:
                         result.reasons.append("按画面定档：画面确认是%s，判为通过（文案不作定档依据）"
                                               % category.label)
                         result.advice = ""
-                        if forbidden_hits:
-                            words = "、".join(h.term for h in forbidden_hits[:4])
+                        strong_words = [h for h in forbidden_hits if h.term not in WEAK_FORBIDDEN]
+                        if strong_words:
+                            words = "、".join(h.term for h in strong_words[:4])
                             result.copy_hint = (
                                 "画面确认是%s，但文案出现「%s」等与画面不符的表述，"
                                 "建议修改文案后再发布（不影响本次合规结论）"
                                 % (category.label, words))
                             result.reasons.append("文案建议：" + result.copy_hint)
                             result.advice = "结论通过（画面为准）；文案与画面不一致，建议改稿后再发布。"
+                        elif forbidden_hits:
+                            # 只命中「黄金/金戒指」这类材质词：金镶钻本来就是金+钻的组合，
+                            # 文案和画面一致，不该建议改稿
+                            words = "、".join(h.term for h in forbidden_hits[:4])
+                            result.reasons.append(
+                                "文案提到「%s」，属于材质/工艺描述，与画面中的%s一致，无需改稿"
+                                % (words, category.label))
                     else:
                         result.reasons.append(
                             "画面证据冲突：%d 张判定为禁止品类、%d 张判定为%s，"
