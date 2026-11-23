@@ -25,8 +25,11 @@ from .models import ALERT, PASS, WARN, CheckResult, level, step_down, worst
 # 「黄金戒指」「金戒指」在钻石行业里常用来描述金托钻戒（18K金镶钻），
 # 同时命中钻石白名单时应转人工复核（WARN），而不是直接判违规。
 WEAK_FORBIDDEN = {
+    # 品类/材质词（金镶钻、18K金钻戒里出现很正常）
     "黄金", "金戒指", "金项链", "金手链", "金手镯", "金镯",
     "金链", "金饰", "金耳环", "金吊坠", "金珠", "金托",
+    # 工艺/价格/重量词（"古法金""金价涨了""克重 3g" 都是描述，不是卖纯金）
+    "金价", "克重", "古法金", "硬金", "3D硬金", "3d硬金",
 }
 
 # 字段 -> 默认权重（config 里 detect.text_weights 可覆盖）
@@ -305,9 +308,10 @@ class Detector:
         # 结论通过、但文案里有与品类冲突的黑名单词 → 给一条"改文案"的建议（不影响结论）。
         # 灰名单词（18K金/925银/锆石等）是钻石首饰的正常描述，不算"口径不符"，不提示；
         # 免检账号发黄金是本职，更不需要改稿。
+        strong_words = [h for h in forbidden_hits if h.term not in WEAK_FORBIDDEN]
         if (result.verdict == PASS and not result.copy_hint and not exempt
-                and forbidden_hits):
-            words = "、".join(h.term for h in forbidden_hits[:4])
+                and strong_words):
+            words = "、".join(h.term for h in strong_words[:4])
             result.copy_hint = ("内容判定为%s，但文案出现「%s」等与主营口径不符的表述，"
                                 "建议修改文案后再发布（不影响本次合规结论）"
                                 % (category.label, words))

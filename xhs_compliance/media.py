@@ -125,10 +125,46 @@ def find_ffmpeg(cfg) -> str:
     return ""
 
 
+def _ffprobe_of(ffmpeg: str) -> str:
+    """找 ffmpeg 同目录的 ffprobe（用于取视频时长），找不到返回空串。"""
+    candidate = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    if candidate.exists():
+        return str(candidate)
+    return shutil.which("ffprobe") or ""
+
+
+def _video_duration(probe: str, video_path: Path) -> float:
+    """返回视频总秒数；拿不到就返回 0（调用方走兜底逻辑）。"""
+    if not probe:
+        return 0.0
+    try:
+        out = subprocess.run(
+            [probe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", str(video_path)],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        return float(out)
+    except Exception:  # noqa: BLE001 - 拿不到时长不是错误，退回老办法
+        return 0.0
+
+
+def _frame_points(duration: float, count: int) -> list:
+    """把时长均分成 count 段，取每段中点。
+
+    不再固定抽 0/1/2/3 秒：短视频常把商品放在中后段，
+    只抽开头容易把"片头包装/卡牌/花絮"当成商品，误判成"其他无关品类"。
+    """
+    if duration <= 0 or count <= 0:
+        return []
+    step = duration / float(count)
+    return [round(step * (i + 0.5), 2) for i in range(count)]
+
+
 def extract_frames(video_path, out_dir, cfg) -> tuple:
     """用 ffmpeg 抽帧，返回 (MediaItem 列表, 降级原因)。
 
-    没装 ffmpeg 不算错误：返回空列表 + 原因，由上层记进 degraded 说明。
+    优先按视频总时长均匀取帧；取不到时长（无 ffprobe / 文件损坏）时
+    退回"从头每秒一帧"。没装 ffmpeg 不算错误：返回空列表 + 原因。
     """
     ffmpeg = find_ffmpeg(cfg)
     if not ffmpeg:
@@ -136,10 +172,35 @@ def extract_frames(video_path, out_dir, cfg) -> tuple:
     video_path = Path(video_path)
     if not video_path.exists():
         return [], "视频文件不存在：%s" % video_path
-    count = int(cfg.get("media.video_frames", 6))
+    count = max(1, int(cfg.get("media.video_frames", 6)))
     # 注意括号：Path / str % ... 里 % 的优先级比 / 低，不加括号会先做路径除法再取模
     target_dir = Path(out_dir) / ("%s_frames" % video_path.stem[:60])
     target_dir.mkdir(parents=True, exist_ok=True)
+    for stale in target_dir.glob("frame_*.jpg"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+    points = _frame_points(_video_duration(_ffprobe_of(ffmpeg), video_path), count)
+    if points:
+        items = []
+        for index, seconds in enumerate(points, start=1):
+            target = target_dir / ("frame_%02d.jpg" % index)
+            command = [ffmpeg, "-y", "-loglevel", "error", "-ss", "%.2f" % seconds,
+                       "-i", str(video_path), "-frames:v", "1", "-q:v", "3", str(target)]
+            try:
+                subprocess.run(command, timeout=120, check=False,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            except Exception as exc:  # noqa: BLE001
+                return [], "ffmpeg 抽帧失败：%r" % exc
+            if target.exists() and target.stat().st_size > 0:
+                items.append(MediaItem(kind="frame", path=str(target),
+                                       index=index, frame_time=seconds))
+        if items:
+            return items, ""
+
+    # 兜底：拿不到时长时按每秒一帧（老行为），保证功能不退化
     pattern = str(target_dir / "frame_%02d.jpg")
     command = [ffmpeg, "-y", "-loglevel", "error", "-i", str(video_path),
                "-vf", "fps=1", "-frames:v", str(count), pattern]
