@@ -114,7 +114,8 @@ class Detector:
         exempt = self.rules.is_exempt_account(note.author_name)
         if exempt:
             result.stats["exempt_account"] = True
-            result.reasons.append("该账号是黄金业务门店（免检账号），黄金/足金类内容不判违规")
+            result.reasons.append("该账号是免检账号（本身经营非主营品类，如黄金/水晶），"
+                                  "发自家商品属本职，不做品类违规判定")
 
         levels = [PASS]
 
