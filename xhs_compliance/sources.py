@@ -316,7 +316,7 @@ class Loader:
         self.root = cfg.download_root()
         self.client = XhsDownloaderClient(base=str(cfg.get("downloader.api_base")),
                                           timeout=int(cfg.get("downloader.timeout", 180)),
-                                          cookie=cfg.cookie(),
+                                          cookie=cfg.cookie_explicit(),
                                           token=str(cfg.get("downloader.api_token") or ""),
                                           retries=int(cfg.get("downloader.retries", 2)))
         self.db = LocalDbSource(self.root / "ExploreData.db")

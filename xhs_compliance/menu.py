@@ -186,7 +186,7 @@ class ConsoleMenu:
 
     def downloader_client(self) -> XhsDownloaderClient:
         return XhsDownloaderClient(base=str(self.cfg.get("downloader.api_base")),
-                                   timeout=4, cookie=self.cfg.cookie(),
+                                   timeout=4, cookie=self.cfg.cookie_explicit(),
                                    token=str(self.cfg.get("downloader.api_token") or ""))
 
     def downloader_online(self) -> bool:

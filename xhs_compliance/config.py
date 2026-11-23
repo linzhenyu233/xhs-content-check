@@ -213,6 +213,15 @@ class Config:
             return cookie
         return str(self.downloader_settings().get("cookie") or "").strip()
 
+    def cookie_explicit(self) -> str:
+        """只取显式配置（app.yaml 的 downloader.cookie 或环境变量 XHS_COOKIE）。
+
+        不回退 settings.json：下载器自己就读那份配置，若再把同一串 Cookie 通过
+        请求体传一遍，下载器会用它覆盖自身会话，实测直接返回
+        "获取小红书作品数据失败"（fields=0）。
+        """
+        return str(self.get("downloader.cookie") or "").strip()
+
 
 LOCAL_FILE = "config/local.json"
 
