@@ -21,6 +21,14 @@ from . import labels
 from . import vision
 from .models import ALERT, PASS, WARN, CheckResult, level, step_down, worst
 
+# 这些词只表示"金饰品类/材质修饰"，不必然等于主营偏离：
+# 「黄金戒指」「金戒指」在钻石行业里常用来描述金托钻戒（18K金镶钻），
+# 同时命中钻石白名单时应转人工复核（WARN），而不是直接判违规。
+WEAK_FORBIDDEN = {
+    "黄金", "金戒指", "金项链", "金手链", "金手镯", "金镯",
+    "金链", "金饰", "金耳环", "金吊坠", "金珠", "金托",
+}
+
 # 字段 -> 默认权重（config 里 detect.text_weights 可覆盖）
 DEFAULT_WEIGHTS = {
     "title": 2.0,
@@ -115,7 +123,7 @@ class Detector:
             # 只命中泛词「黄金」、同时文案里明确有钻石相关表述：
             # 多半是"黄金婚戒"这类材质/标题用词（金托钻戒），并不是真卖黄金。
             # 这种情况转人工（有画面证据时会更早走"画面优先"直接 PASS）。
-            strong = [h for h in forbidden_hits if h.term != "黄金"]
+            strong = [h for h in forbidden_hits if h.term not in WEAK_FORBIDDEN]
             if not strong and len(distinct_positive) >= self.min_positive:
                 levels.append(WARN)
                 result.reasons.append(
