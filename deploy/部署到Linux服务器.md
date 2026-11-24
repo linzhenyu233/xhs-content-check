@@ -189,8 +189,9 @@ chmod +x deploy/install.sh
 | 6 | clone 下载器 → 用 3.12 建 venv → 装依赖 → 生成 `Volume/settings.json`（已存在不动） |
 | 7 | 生成 `/etc/xhs-compliance.env`（`chmod 600`，已存在不动），并写入本机实际的 `settings_file` / `download_root` |
 | 8 | 安装并启用 systemd：下载器 + 每日 timer（09:30/18:00）；文件服务**只装不启用**（要启用加 `--with-fileserver`，见 8.4） |
-| 9 | 冒烟：`--self-test` + 探测 5556 接口 |
-| 10 | 打印"还需要手工做哪几步"清单 |
+| 9 | 注册每日清理 cron（03:10，下载留 7 天 / 抽帧留 15 天，见 9.2；不想要加 `--no-cleanup`） |
+| 10 | 冒烟：`--self-test` + 探测 5556 接口 |
+| 11 | 打印"还需要手工做哪几步"清单 |
 
 **想手动一步步来（或想核对脚本做了什么），按下表对照：**
 
@@ -204,6 +205,7 @@ chmod +x deploy/install.sh
 | 部署下载器 | 4.1 → 4.2（settings.json） |
 | 生成 `/etc/xhs-compliance.env` 并写入下载器路径 | **6.3** |
 | 安装 systemd（下载器 / 每日任务 / 文件服务） | 4.3、8.1、8.4 |
+| 注册每日清理 cron | `cleanup.sh` + `crontab -e` 加一行（见 9.2） |
 | 冒烟自检 | 第 7 章 |
 | 补 `config/local.json`、`pgy_cookies.txt` | 2.1、6.2 |
 
@@ -214,6 +216,7 @@ chmod +x deploy/install.sh
 
 ./deploy/install.sh --skip-downloader        # 方案 B/C：下载器在别的机器上
 ./deploy/install.sh --with-fileserver        # 顺带启用 Excel 下载服务（:8099，见 8.4）
+./deploy/install.sh --no-cleanup             # 不注册每日清理（默认会注册，见 8.5）
 ./deploy/install.sh --no-systemd             # 容器/无 systemd 环境，自己接 cron
 ./deploy/install.sh --dir /data/xhs --dl-dir /data/xhs-dl --user appuser
 ./deploy/install.sh --swap no                # 不创建交换文件
@@ -838,26 +841,46 @@ python -m xhs_compliance --daily-push --daily-force
 | `state/*.json` | 去重账本、AI 缓存、推送水位 |
 | `journalctl -u xhs-downloader` | 下载器日志 |
 
-### 9.2 磁盘清理（每月）
+### 9.2 磁盘清理（已自动化，每天 03:10）
 
-素材是持续增长的（现有 Windows 机 11 个月已积累 706 MB / 839 文件）。
-2C2G 机器一般 40~60 GB 系统盘，按每天 20 条图文约 30~80 MB/天估算，一年 10~30 GB，能撑住但要清理。
+素材是持续增长的，所以部署时 `install.sh` **默认就会注册**每日清理（`deploy/cleanup.sh`）：
+
+| 目录 | 保留 |
+|---|---|
+| 下载器下载原件 `<dl-dir>/Volume/Download` | **7 天** |
+| 视频抽帧 `reports/media/*_frames` | **15 天** |
+
+只删这两类时，稳定占用约 1~4 GB（看日更量），磁盘不再无限增长。详细测算见 [`服务器配置清单.md`](./服务器配置清单.md)。
 
 ```bash
-# 清 90 天前的抽帧缓存与临时图
-0 3 * * 0 find /opt/xhs-compliance/reports/media -type f -mtime +90 -delete
+# 先看会删哪些（列出目录 + 体积），不实际删
+/opt/xhs-compliance/deploy/cleanup.sh --dry-run
 
-# 清 180 天前的下载素材（谨慎：--all-local 会用到）
-# 0 4 1 * * find /opt/xhs-downloader/Volume/Download -type f -mtime +180 -delete
+# 立即执行一次
+/opt/xhs-compliance/deploy/cleanup.sh
 
-# 清 90 天前的下载器拉取留痕（这个是 state 里最大的单文件来源）
-0 4 * * 0 find /opt/xhs-compliance/state/pgy_daily -type f -mtime +90 -delete
+# 临时收紧保留天数
+/opt/xhs-compliance/deploy/cleanup.sh --download-days 3 --frame-days 7
+
+# 确认 cron 已注册 / 查看执行记录
+crontab -l | grep cleanup
+tail -20 /opt/xhs-compliance/logs/cleanup.log
 ```
+
+不想自动清理就重跑部署时加 `--no-cleanup`，再按需手工执行上面的命令。
+
+> 清理按**目录 mtime** 判断，中文标题不影响；`_frames` 之外的目录不会被误删。
 
 查占用：
 
 ```bash
 du -sh /opt/xhs-compliance/* /opt/xhs-downloader/Volume/* | sort -h
+```
+
+`state/pgy_daily`（每日清单留痕）默认不清理，需要时手动执行：
+
+```bash
+find /opt/xhs-compliance/state/pgy_daily -type f -mtime +90 -delete
 ```
 
 ### 9.3 备份（每周）

@@ -18,6 +18,7 @@
 #     --user <name>       改用专用账号运行（会 useradd 建号；不传则用 root）
 #     --skip-downloader   不装下载器（方案 B/C：下载器在别的机器上）
 #     --with-fileserver   启用 Excel 下载服务（:8099，零鉴权，默认不启用）
+#     --no-cleanup        不注册每日清理（默认会注册：下载留 7 天 / 抽帧留 15 天）
 #     --no-systemd        只装程序，不注册 systemd 服务
 #     --swap <size|no>    交换文件大小，默认 auto（内存 < 3.5G 且无 swap 时建 2G）
 #     -y, --yes           全部默认，不交互
@@ -35,6 +36,7 @@ REPO_URL=""
 SKIP_DOWNLOADER=0
 SKIP_SYSTEMD=0
 WITH_FILESERVER=0
+WITH_CLEANUP=1        # 默认注册每日清理（下载留 7 天 / 抽帧留 15 天）
 SWAP_SIZE="auto"
 ASSUME_YES=0
 TARBALL_URL=""   # 预留：内网可用本地包代替 git
@@ -80,6 +82,7 @@ while [ $# -gt 0 ]; do
         --swap)           SWAP_SIZE="${2:-auto}"; shift 2 ;;
         --skip-downloader) SKIP_DOWNLOADER=1; shift ;;
         --with-fileserver) WITH_FILESERVER=1; shift ;;
+        --no-cleanup)     WITH_CLEANUP=0; shift ;;
         --no-systemd)     SKIP_SYSTEMD=1; shift ;;
         -y|--yes)         ASSUME_YES=1; shift ;;
         -h|--help)        usage ;;
@@ -440,6 +443,51 @@ PY
     fi
 fi
 
+# ---------------------------------------------------------------- 定时清理
+if [ "${WITH_CLEANUP}" -eq 1 ]; then
+    step "注册定时清理（下载原件留 7 天 / 抽帧留 15 天）"
+
+    CLEAN_SH="${APP_DIR}/deploy/cleanup.sh"
+    if [ -f "${CLEAN_SH}" ]; then
+        chmod +x "${CLEAN_SH}"
+        chown "${RUN_USER}:${RUN_USER}" "${CLEAN_SH}" 2>/dev/null || true
+        mkdir -p "${APP_DIR}/logs"
+
+        if command -v crontab >/dev/null 2>&1; then
+            CRON_LINE="10 3 * * * XHS_DL_DIR='${DL_DIR}/Volume/Download' XHS_MEDIA_DIR='${APP_DIR}/reports/media' '${CLEAN_SH}' >> '${APP_DIR}/logs/cleanup.log' 2>&1"
+
+            if [ "${RUN_USER}" = "root" ]; then
+                cron_list="$(crontab -l 2>/dev/null || true)"
+                cron_load() { crontab -; }
+            else
+                cron_list="$(crontab -u "${RUN_USER}" -l 2>/dev/null || true)"
+                cron_load() { crontab -u "${RUN_USER}" -; }
+            fi
+
+            if printf '%s\n' "${cron_list}" | grep -Fq "${CLEAN_SH}"; then
+                ok "清理任务已存在，跳过（要改时间用 crontab -e）"
+            else
+                {
+                    if [ -n "${cron_list}" ]; then printf '%s\n' "${cron_list}"; fi
+                    printf '%s\n' "${CRON_LINE}"
+                } | cron_load
+                ok "已注册每天 03:10 清理 → ${APP_DIR}/logs/cleanup.log"
+            fi
+
+            if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet cron 2>/dev/null; then
+                warn "cron 服务没在运行，清理不会真的执行：systemctl enable --now cron"
+            fi
+        else
+            warn "系统没有 crontab（Ubuntu/Debian：apt install -y cron），清理未注册"
+            warn "  手工跑一次：XHS_DL_DIR='${DL_DIR}/Volume/Download' XHS_MEDIA_DIR='${APP_DIR}/reports/media' ${CLEAN_SH}"
+        fi
+    else
+        warn "找不到 ${CLEAN_SH}，跳过定时清理"
+    fi
+else
+    ok "已跳过定时清理（--no-cleanup）"
+fi
+
 # ---------------------------------------------------------------- 冒烟自检
 step "冒烟自检"
 
@@ -492,7 +540,15 @@ cat <<EOF
   5) 时区确认（报告文件名和定时触发都按本地时区）
        timedatectl set-timezone Asia/Shanghai
 
+  6) 磁盘清理（已自动注册，每天 03:10）
+       策略：下载原件留 7 天、抽帧留 15 天
+       crontab -l | grep cleanup                ← 确认是否已注册
+       ${APP_DIR}/deploy/cleanup.sh --dry-run    ← 手动看会删哪些
+       tail -20 ${APP_DIR}/logs/cleanup.log      ← 执行记录
+       不想自动清理：重跑部署时加 --no-cleanup
+
   常用命令：
+       ${APP_DIR}/deploy/cleanup.sh --dry-run   # 磁盘占用排查
        systemctl status xhs-downloader --no-pager
        systemctl list-timers xhs-compliance-daily.timer
        systemctl start xhs-compliance-daily.service
